@@ -1,3 +1,5 @@
+name: soa-lab3
+
 services:
   consul:
     image: hashicorp/consul:1.20
@@ -18,6 +20,7 @@ services:
       POSTGRES_USER: soa
       POSTGRES_PASSWORD: soa-local
     volumes:
+      - soa-db-data:/var/lib/postgresql/data
       - ../database/init:/docker-entrypoint-initdb.d:ro
     ports:
       - "127.0.0.1:15432:5432"
@@ -44,6 +47,8 @@ services:
       SOA_CONSUL_URL: http://consul:8500
       SOA_CONSUL_SERVICE_ADDRESS: app
       SOA_CONSUL_SERVICE_PORT: 61811
+      SOA_INTERNAL_API_TOKEN: local-only-internal-token-change-before-any-shared-use
+      SOA_TRUSTSTORE_PASSWORD: changeit
     ports:
       - "127.0.0.1:${SOA_TEST_HTTP_PORT:-62810}:61810"
       - "127.0.0.1:${SOA_TEST_HTTPS_PORT:-62811}:61811"
@@ -54,6 +59,22 @@ services:
       retries: 24
       start_period: 5m
 
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: soa-local-access
+      RUSTFS_SECRET_KEY: soa-local-secret-change-this
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+    volumes:
+      - rustfs-data:/data
+    ports:
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
+
   orgdirectory1:
     build:
       context: ..
@@ -61,12 +82,27 @@ services:
     environment:
       SERVER_PORT: 8080
       ORGANIZATION_SERVICE_URL: https://app:61811
+      ORGANIZATION_INTERNAL_TOKEN: local-only-internal-token-change-before-any-shared-use
       CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory1
+      CONSUL_SERVICE_ADDRESS: orgdirectory1
+      ORGDIR_DB_URL: jdbc:postgresql://db:5432/soa?currentSchema=orgdirectory
+      ORGDIR_DB_USER: soa
+      ORGDIR_DB_PASSWORD: soa-local
+      ORGDIR_S3_ENDPOINT: http://rustfs:9000
+      ORGDIR_S3_ACCESS_KEY: soa-local-access
+      ORGDIR_S3_SECRET_KEY: soa-local-secret-change-this
+      ORGDIR_S3_BUCKET: soa-reports
+      REPORT_WORKER_ENABLED: "true"
     depends_on:
       app:
         condition: service_healthy
       consul:
         condition: service_healthy
+      db:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
     ports:
       - "127.0.0.1:61813:8080"
     healthcheck:
@@ -85,12 +121,27 @@ services:
     environment:
       SERVER_PORT: 8080
       ORGANIZATION_SERVICE_URL: https://app:61811
+      ORGANIZATION_INTERNAL_TOKEN: local-only-internal-token-change-before-any-shared-use
       CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory2
+      CONSUL_SERVICE_ADDRESS: orgdirectory2
+      ORGDIR_DB_URL: jdbc:postgresql://db:5432/soa?currentSchema=orgdirectory
+      ORGDIR_DB_USER: soa
+      ORGDIR_DB_PASSWORD: soa-local
+      ORGDIR_S3_ENDPOINT: http://rustfs:9000
+      ORGDIR_S3_ACCESS_KEY: soa-local-access
+      ORGDIR_S3_SECRET_KEY: soa-local-secret-change-this
+      ORGDIR_S3_BUCKET: soa-reports
+      REPORT_WORKER_ENABLED: "true"
     depends_on:
       app:
         condition: service_healthy
       consul:
         condition: service_healthy
+      db:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
     ports:
       - "127.0.0.1:61814:8080"
     healthcheck:
@@ -112,4 +163,14 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:62812:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -Eq ':1F90[[:space:]]+[^[:space:]]+[[:space:]]+0A([[:space:]]|$)' /proc/net/tcp /proc/net/tcp6"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  soa-db-data:
+  rustfs-data:
 

@@ -8,6 +8,7 @@ ENV SOA_JDBC_URL="jdbc:postgresql://db:5432/soa?currentSchema=s389491" \
     SOA_DB_USER=soa \
     SOA_DB_PASSWORD=soa-local \
     SOA_KEYSTORE_PASSWORD=changeit \
+    SOA_TRUSTSTORE_PASSWORD=changeit \
     SOA_PUBLIC_HOST=localhost \
     SOA_HTTPS_REDIRECT_PORT=${SOA_HTTPS_REDIRECT_PORT} \
     SOA_ORGANIZATION_URL=https://localhost:61811
@@ -34,6 +35,7 @@ RUN chmod +x /tmp/configure-wildfly.sh \
        SOA_HTTPS_REDIRECT_PORT=${SOA_HTTPS_REDIRECT_PORT} \
        SOA_PUBLIC_HOST=localhost \
        SOA_KEYSTORE_PASSWORD=changeit \
+       SOA_TRUSTSTORE_PASSWORD=changeit \
        SOA_JDBC_URL="jdbc:postgresql://db:5432/soa?currentSchema=s389491" \
        SOA_DB_USER=soa \
        SOA_DB_PASSWORD=soa-local \
