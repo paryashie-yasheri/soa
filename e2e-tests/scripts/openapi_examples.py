@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ['docker', 'compose', '-f', str(ROOT / 'wildfly/compose.yaml')]
 PORT = int(os.environ.get('SOA_TEST_HTTPS_PORT', '62811'))
 BASE = f'https://localhost:{PORT}'
+GATEWAY_PORT = int(os.environ.get('SOA_TEST_GATEWAY_PORT', '62812'))
+GATEWAY_BASE = f'https://localhost:{GATEWAY_PORT}'
 CONTEXT = ssl._create_unverified_context()
 SPECS = {n: yaml.safe_load((ROOT / f'openapi/{n}-service.yaml').read_text()) for n in ('organization', 'orgdirectory')}
 EXAMPLES = {}
@@ -66,9 +68,11 @@ def sql(query):
     return command('exec', '-T', 'db', 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'soa', '-d', 'soa', '-Atc', query)
 
 
-def request(method, path, body=None, expected=200, content_type='application/xml'):
-    req = urllib.request.Request(BASE + path, data=body.encode() if body is not None else None,
-                                 method=method, headers={'Accept': 'application/xml', 'Content-Type': content_type})
+def request(method, path, body=None, expected=200, content_type='application/xml', headers=None, base=BASE):
+    request_headers = {'Accept': 'application/xml', 'Content-Type': content_type}
+    request_headers.update(headers or {})
+    req = urllib.request.Request(base + path, data=body.encode() if body is not None else None,
+                                 method=method, headers=request_headers)
     try:
         response = urllib.request.urlopen(req, context=CONTEXT, timeout=45)
     except urllib.error.HTTPError as error:
@@ -155,6 +159,32 @@ def upstream(url):
     assert '"outcome" => "success"' in result, result
 
 
+def request_file(path, expected_content_type, base=BASE):
+    req = urllib.request.Request(base + path, method='GET', headers={'Accept': expected_content_type})
+    with urllib.request.urlopen(req, context=CONTEXT, timeout=45) as response:
+        data = response.read()
+        assert response.status == 200, (path, response.status)
+        assert response.headers.get_content_type() == expected_content_type, (path, response.headers)
+        assert data, path
+    route = path.split('?')[0]
+    for service, template, operation in OPERATIONS:
+        prefixed = ('/orgdirectory' if service == 'orgdirectory' else '') + template
+        if operation == 'GET' and re.fullmatch(re.sub(r'\{[^}]+\}', '[^/]+', prefixed), route):
+            EXERCISED.add((service, template, operation))
+    return data
+
+
+def await_report(report_id):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        status = request('GET', f'/orgdirectory/reports/{report_id}', base=GATEWAY_BASE)
+        if status.findtext('state') == 'COMPLETED':
+            return status
+        assert status.findtext('state') != 'FAILED', ET.tostring(status, encoding='unicode')
+        time.sleep(0.25)
+    raise AssertionError(f'Report {report_id} did not complete in 90 seconds')
+
+
 # Guard against an SSH tunnel or arbitrary service on the test port before ANY writes.
 port_mapping = command('port', 'app', '61811')
 assert port_mapping == f'127.0.0.1:{PORT}', port_mapping
@@ -172,6 +202,34 @@ for service, path in [('organization', 'organizations'), ('orgdirectory', 'orgdi
             expected = operation['requestBody']['content']['application/xml']
             actual = live['paths'][route][method]['requestBody']['content']['application/xml']
             assert actual == expected, ('Scanner changed XML request contract', route, method, actual)
+
+# Exercise every operation added for the Lab 3 report and document workflow.
+# Keep the Monte Carlo job small; the E2E suite covers its upper load bound.
+reset()
+sql('TRUNCATE orgdirectory.document_events, orgdirectory.documents, orgdirectory.report_request_keys, orgdirectory.payroll_reports, orgdirectory.report_cache RESTART IDENTITY CASCADE')
+organization = create('Payroll example', '100000')
+organization_id = organization.attrib['id']
+request('POST', f'/organizations/{organization_id}/employees', EMP_XML, 201)
+forecast = '<payrollForecastRequest><months>2</months><simulations>100</simulations><annualGrowthPercent>0</annualGrowthPercent><annualVolatilityPercent>0</annualVolatilityPercent><seed>67322</seed></payrollForecastRequest>'
+submission = request(
+    'POST', '/orgdirectory/reports/payroll-forecast', forecast, expected=202,
+    headers={'Idempotency-Key': f'openapi-{time.time_ns()}'}, base=GATEWAY_BASE,
+)
+report_id = submission.findtext('id')
+assert report_id and re.fullmatch(r'[0-9a-fA-F-]{36}', report_id), ET.tostring(submission, encoding='unicode')
+completed = await_report(report_id)
+assert completed.findtext('state') == 'COMPLETED'
+assert completed.find('.//point') is not None
+assert request_file(f'/orgdirectory/reports/{report_id}/file?format=csv', 'text/csv', base=GATEWAY_BASE).startswith(b'record_type,')
+document = request('POST', f'/orgdirectory/reports/{report_id}/documents', base=GATEWAY_BASE)
+document_id = document.findtext('id')
+assert document_id and re.fullmatch(r'[0-9a-fA-F-]{36}', document_id)
+assert request('GET', f'/orgdirectory/reports/documents/{document_id}', base=GATEWAY_BASE).findtext('state') == 'SUBMITTED'
+decision = request(
+    'POST', f'/orgdirectory/reports/documents/{document_id}/decision', '<decision>APPROVED</decision>',
+    base=GATEWAY_BASE,
+)
+assert decision.findtext('state') == 'APPROVED'
 
 reset()
 created = request('POST', '/organizations', ORG_XML, 201)

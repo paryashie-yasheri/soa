@@ -24,7 +24,11 @@ import org.xml.sax.InputSource
 class WildFlyStackE2ETest {
     private val httpsPort = System.getenv("SOA_TEST_HTTPS_PORT") ?: "62811"
     private val api = "https://localhost:$httpsPort"
-    private val directory = "$api/orgdirectory"
+    private val gatewayPort = System.getenv("SOA_TEST_GATEWAY_PORT") ?: "62812"
+    private val gateway = "https://localhost:$gatewayPort"
+    private val directory = "$gateway/orgdirectory"
+    private val internalToken = System.getenv("SOA_INTERNAL_API_TOKEN")
+        ?: "local-only-internal-token-change-before-any-shared-use"
     private val swagger = "$api/ui/docs"
     private val jdbcUrl = "jdbc:postgresql://localhost:15432/soa"
     private val dbUser = "soa"
@@ -43,6 +47,7 @@ class WildFlyStackE2ETest {
         DriverManager.getConnection(jdbcUrl, dbUser, dbPassword).use { connection ->
             connection.createStatement().use {
                 it.execute("TRUNCATE s389491.employees, s389491.organizations RESTART IDENTITY CASCADE")
+                it.execute("TRUNCATE orgdirectory.document_events, orgdirectory.documents, orgdirectory.report_request_keys, orgdirectory.payroll_reports, orgdirectory.report_cache RESTART IDENTITY CASCADE")
             }
         }
     }
@@ -123,6 +128,93 @@ class WildFlyStackE2ETest {
 
         val sorted = request("GET", "$directory/order/name/true")
         assertEquals(listOf("Beta", "Alpha"), sorted.organizations().map { it.text("name") })
+    }
+
+    @Test
+    fun `payroll reports are bounded asynchronous cached and stored as private PDF and CSV`() {
+        val organizationId = create("Payroll", 100)
+        request("POST", "$api/organizations/$organizationId/employees", employee("Ada"), 201)
+        val body = payrollRequest()
+            .replace("<months>12", "<months>36")
+            .replace("<simulations>1000", "<simulations>50000")
+            .replace("<annualGrowthPercent>5", "<annualGrowthPercent>0")
+            .replace("<annualVolatilityPercent>15", "<annualVolatilityPercent>0")
+        val key = "payroll-${System.nanoTime()}"
+        val submitted = send("POST", "$directory/reports/payroll-forecast", body, mapOf("Idempotency-Key" to key))
+        assertEquals(202, submitted.statusCode(), submitted.body())
+        val reportId = parse(submitted.body()).text("id")
+        assertTrue(submitted.headers().firstValue("location").orElse("").endsWith("/reports/$reportId"))
+
+        // A distinct key for the same in-flight source revision and parameters must join the
+        // existing computation instead of starting another expensive Monte Carlo job.
+        val joined = send("POST", "$directory/reports/payroll-forecast", body, mapOf("Idempotency-Key" to "$key-joined"))
+        assertEquals(202, joined.statusCode(), joined.body())
+        val joinedId = parse(joined.body()).text("id")
+
+        val finished = awaitReport(reportId)
+        assertEquals("COMPLETED", finished.text("state"))
+        assertEquals("36", finished.text("months"))
+        assertTrue(finished.text("disclaimer").contains("not a statistically trained forecast"))
+        assertEquals(36, finished.getElementsByTagName("point").length)
+        assertEquals("COMPLETED", request("GET", "$directory/reports/$joinedId").text("state"))
+        assertEquals(1L, reportAttempts(reportId), "equivalent submissions must be calculated once")
+
+        val repeatedKey = send("POST", "$directory/reports/payroll-forecast", body, mapOf("Idempotency-Key" to key))
+        assertEquals(202, repeatedKey.statusCode())
+        assertEquals(reportId, parse(repeatedKey.body()).text("id"))
+        val mismatch = send("POST", "$directory/reports/payroll-forecast", body.replace("<months>36", "<months>35"), mapOf("Idempotency-Key" to key))
+        assertEquals(409, mismatch.statusCode())
+
+        val cached = send("POST", "$directory/reports/payroll-forecast", body, mapOf("Idempotency-Key" to "$key-cache"))
+        assertEquals(202, cached.statusCode())
+        val cachedStatus = request("GET", "$directory/reports/${parse(cached.body()).text("id")}")
+        assertEquals("true", cachedStatus.text("cached"))
+
+        val csv = https.send(
+            HttpRequest.newBuilder(URI.create("$directory/reports/$reportId/file?format=csv")).GET().build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        assertEquals(200, csv.statusCode())
+        assertTrue(csv.body().startsWith("record_type,source_revision,salary_unit,interpretation,month,mean_rub"))
+        assertEquals(38, csv.body().lines().filter(String::isNotBlank).size)
+        val pdf = https.send(
+            HttpRequest.newBuilder(URI.create("$directory/reports/$reportId/file?format=pdf")).GET().build(),
+            HttpResponse.BodyHandlers.ofByteArray(),
+        )
+        assertEquals(200, pdf.statusCode())
+        assertTrue(pdf.body().toString(Charsets.ISO_8859_1).startsWith("%PDF-"))
+
+        val document = request("POST", "$directory/reports/$reportId/documents")
+        assertEquals("SUBMITTED", document.text("state"))
+        val approved = request(
+            "POST", "$directory/reports/documents/${document.text("id")}/decision", "<decision>APPROVED</decision>",
+        )
+        assertEquals("APPROVED", approved.text("state"))
+        request("POST", "$directory/reports/documents/${document.text("id")}/decision", "<decision>REJECTED</decision>", expected = 409)
+
+        request("POST", "$api/organizations/$organizationId/employees", employee("Grace"), 201)
+        val changedSource = send("POST", "$directory/reports/payroll-forecast", payrollRequest(), mapOf("Idempotency-Key" to "$key-new-revision"))
+        assertEquals(202, changedSource.statusCode())
+        val changedId = parse(changedSource.body()).text("id")
+        val changedStatus = awaitReport(changedId)
+        assertEquals("false", changedStatus.text("cached"))
+        assertTrue(changedStatus.text("sourceRevision").toLong() > finished.text("sourceRevision").toLong())
+    }
+
+    @Test
+    fun `payroll report validates missing salary and internal API token`() {
+        create("No Salary", 10)
+        val unavailable = send("POST", "$directory/reports/payroll-forecast", payrollRequest(), mapOf("Idempotency-Key" to "no-salary-${System.nanoTime()}"))
+        assertEquals(422, unavailable.statusCode())
+        assertEquals("422", parse(unavailable.body()).text("code"))
+
+        val hidden = send("GET", "$api/organizations/internal/lab3/payroll-snapshot")
+        assertEquals(401, hidden.statusCode())
+        val allowed = send(
+            "GET", "$api/organizations/internal/lab3/payroll-snapshot", headers = mapOf("X-Internal-Token" to internalToken),
+        )
+        assertEquals(200, allowed.statusCode())
+        assertTrue(parse(allowed.body()).text("revision").toLong() >= 0)
     }
 
     @Test
@@ -244,19 +336,56 @@ class WildFlyStackE2ETest {
     private fun request(method: String, url: String, body: String? = null, expected: Int = 200): Element {
         val response = send(method, url, body)
         assertEquals(expected, response.statusCode(), "$method $url: ${response.body()}")
-        val xml = if (expected == 204) "<empty/>" else response.body()
-        return DocumentBuilderFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        }.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
+        return parse(if (expected == 204) "<empty/>" else response.body())
     }
 
-    private fun send(method: String, url: String, body: String? = null): HttpResponse<String> {
+    private fun parse(xml: String): Element = DocumentBuilderFactory.newInstance().apply {
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
+
+    private fun send(
+        method: String,
+        url: String,
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(25)).header("Accept", "application/xml")
         if (body != null) builder.header("Content-Type", "application/xml")
+        headers.forEach { (name, value) -> builder.header(name, value) }
         return https.send(
             builder.method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()).build(),
             HttpResponse.BodyHandlers.ofString()
         )
+    }
+
+    private fun payrollRequest() = """<payrollForecastRequest><months>12</months><simulations>1000</simulations><annualGrowthPercent>5</annualGrowthPercent><annualVolatilityPercent>15</annualVolatilityPercent><seed>67322</seed></payrollForecastRequest>"""
+
+    private fun reportAttempts(reportId: String): Long = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword).use { connection ->
+        connection.prepareStatement(
+            """SELECT COALESCE(SUM(attempts),0) FROM orgdirectory.payroll_reports
+               WHERE cache_key=(SELECT cache_key FROM orgdirectory.payroll_reports WHERE id=?)"""
+        ).use { statement ->
+            statement.setObject(1, java.util.UUID.fromString(reportId))
+            statement.executeQuery().use { rows ->
+                assertTrue(rows.next())
+                rows.getLong(1)
+            }
+        }
+    }
+
+    private fun awaitReport(id: String): Element {
+        repeat(120) {
+            val response = send("GET", "$directory/reports/$id")
+            assertEquals(200, response.statusCode(), response.body())
+            val status = parse(response.body())
+            val state = status.text("state")
+            if (state == "COMPLETED") return status
+            val failure = status.getElementsByTagName("error").item(0)?.textContent ?: "Report entered FAILED state"
+            assertNotEquals("FAILED", state, failure)
+            Thread.sleep(500)
+        }
+        throw AssertionError("Report $id did not finish in one minute")
+        error("unreachable")
     }
 
     private fun await(url: String) {
