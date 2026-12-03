@@ -1,17 +1,30 @@
 # Развёртывание Lab 3
 
-Актуальная архитектура, схема взаимодействий, требования к shared PostgreSQL/S3/Consul, GitHub variables/secrets, локальные команды и ограничения Helios описаны в [docs/lab3-redesign.md](../docs/lab3-redesign.md).
+CI в GitHub Actions только собирает проект и запускает тесты. Деплой выполняется локальной командой из корня репозитория:
 
-## Краткий порядок настройки Helios
+```bash
+./deploy.sh
+```
 
-1. Подтвердить SSH-доступ GitHub runner к общей машине и установить отдельные SSH public keys для аккаунтов `helios` и `helios2`. Сверить и закрепить host key для SSH host/port.
-2. Создать приватный каталог runtime в каждом аккаунте и установить Java 17+, `rsync`, Consul agent и HAProxy с TLS поддержкой в соответствии с серверными ограничениями.
-3. Настроить основную WildFly конфигурацию из `wildfly/.env.example`. `SOA_INTERNAL_API_TOKEN` должен совпадать с `ORGANIZATION_INTERNAL_TOKEN` на обеих репликах.
-4. Настроить PostgreSQL role/schema для очереди и S3 endpoint, достижимый из обоих аккаунтов. Настройки сохранить в `.orgdirectory.env` каждого аккаунта с правами `0600`; шаблон находится в `wildfly/.orgdirectory.env.example`.
-5. Проверить локальный Compose стенд и тесты. До готовности shared PostgreSQL, S3 и обоих runtime homes оставить `HELIOS_DEPLOY_ENABLED` выключенным.
-6. Настроить GitHub Environment `helios`, перечисленные в документации variables и SSH secrets. Чтобы deploy выполнялся автоматически, environment не должен требовать manual reviewer approval. После этого push в `main` сначала проходит CI и только затем запускает deploy job.
+Скрипт проверяет SSH-доступ к обоим аккаунтам, запускает сборку и полный набор тестов через Docker Compose, затем выкладывает проверенные артефакты и применяет миграции. Контейнеры локального стенда останавливаются Gradle-задачами после проверок.
 
-CI передаёт неизменяемый архив текущего commit, но не копирует приватные конфигурационные файлы и не устанавливает S3, PostgreSQL, Consul или системные firewall правила. Remote Liquibase migrations выполняются deploy скриптом на уже подготовленной PostgreSQL.
+## Что нужно подготовить один раз
+
+1. На локальной машине установлены Java 17+, Bun, Docker Desktop, Python 3, SSH и rsync. Docker должен быть запущен.
+2. В `~/.ssh/config` есть алиасы `helios` и `helios2` с нужными пользователями, SSH-портом и ключами. Ключи доступны через `ssh-agent` или системный Keychain. Проверить можно командами `ssh helios true` и `ssh helios2 true`.
+3. На серверах заранее установлены и настроены WildFly, PostgreSQL, Consul и HAProxy. На обоих аккаунтах находятся приватные `.orgdirectory.env`; на основном аккаунте также нужен приватный `.env`. Примеры — `wildfly/.orgdirectory.env.example` и `wildfly/.env.example`.
+4. В общей PostgreSQL создать роль и schema по [ops/postgres/provision-orgdirectory-role.sql](../ops/postgres/provision-orgdirectory-role.sql), затем задать пароль роли интерактивно через `psql \\password soa_orgdirectory`.
+5. Оба `.orgdirectory.env` указывают на одну PostgreSQL, один доступный S3 bucket и один Consul. `ORGANIZATION_INTERNAL_TOKEN` совпадает с `SOA_INTERNAL_API_TOKEN` основного `.env`. Установить права `0600`.
+
+Пути, алиасы и адрес gateway можно переопределить окружением перед запуском. Например:
+
+```bash
+HOST=helios SECOND_HOST=helios2 PUBLIC_HOST=helios.cs.ifmo.ru ./deploy.sh
+```
+
+По умолчанию используются значения `REMOTE_DIR`, `SECOND_DIR`, портов и адреса из `deploy-wildfly.sh`. Скрипт не принимает пароли как аргументы, не загружает их в GitHub и не копирует серверные env-файлы. Они остаются только на серверах.
+
+Полная схема, требования к shared PostgreSQL/S3/Consul и ограничения Helios описаны в [docs/lab3-redesign.md](../docs/lab3-redesign.md).
 
 ## Проверка и остановка локального стенда
 

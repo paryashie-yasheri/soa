@@ -2,7 +2,7 @@
 
 ## Цель
 
-Сохранить публичные XML API лабораторных работ 1–2 и сделать OrgDirectory полезным отдельным сервисом: добавить ограниченную CPU-heavy обработку отчётов, общую очередь и кэш для двух экземпляров, хранение готовых файлов в S3-совместимом объектном хранилище и демонстрационный документооборот. Локальный интеграционный стенд должен воспроизводить эту схему. Push в `main` должен сначала собрать и проверить неизменяемый релиз, а затем — только при включённом GitHub deployment gate — развернуть его на двух аккаунтах Helios.
+Сохранить публичные XML API лабораторных работ 1–2 и сделать OrgDirectory полезным отдельным сервисом: добавить ограниченную CPU-heavy обработку отчётов, общую очередь и кэш для двух экземпляров, хранение готовых файлов в S3-совместимом объектном хранилище и демонстрационный документооборот. Локальный интеграционный стенд должен воспроизводить эту схему. GitHub Actions проверяет изменения; ручной `./deploy.sh` локально запускает ту же проверку и выкладывает собранную версию на два аккаунта Helios.
 
 ## Развёртывание сейчас
 
@@ -79,40 +79,33 @@ The public Lab 2 URLs, methods, XML payloads and status codes remain intact. The
 
 Интеграционный тест поднимает этот стек, проверяет прежние API, очередь, кэш, revision invalidation, CSV/PDF в RustFS, mock документооборот и отказывает plaintext HTTP. Тестовые Compose задачи последовательно останавливают стек после выполнения; Docker контейнеры не должны оставаться запущенными после теста.
 
-## CI/CD
+## CI и ручной деплой
 
-`.github/workflows/ci.yml` выполняет на push и pull request:
+`.github/workflows/ci.yml` на push и pull request собирает проект, запускает unit/E2E тесты через Docker Compose и проверяет OpenAPI-примеры. У GitHub Actions нет SSH-ключей, паролей и шага деплоя.
 
-1. Gradle сборку и unit-тесты;
-2. E2E через Docker Compose и проверку OpenAPI примеров;
-3. упаковку tar.gz из артефактов уже проверенного commit SHA;
-4. автоматический deploy только для push в `main`, если repository variable `HELIOS_DEPLOY_ENABLED` равна `true`.
+Для выкладки запусти из корня репозитория:
 
-Deploy использует GitHub Environment `helios`, последовательный concurrency group, отдельные SSH ключи аккаунтов и заранее закреплённый `known_hosts`. В deploy job нет `ssh-keyscan`, передачи server private TLS key, загрузки `.env` или паролей БД/S3. Деплой копирует артефакты и выполняет на сервере OrgDirectory Liquibase migrations перед запуском реплик. SQL-схемы Organization Service мигрируются самим WildFly при развертывании EAR.
+```bash
+./deploy.sh
+```
 
-### Настройка GitHub
+Скрипт проверяет локальные Java, Bun, Docker и SSH, проверяет доступность обоих SSH-алиасов, создаёт временное Python-окружение для OpenAPI-проверок, запускает сборку и полный набор тестов, затем передаёт собранные EAR/WAR/JAR и PostgreSQL-драйвер в `deploy-wildfly.sh`. Временные файлы удаляются при выходе. После прохождения тестов deploy-скрипт запускает миграции и обновляет WildFly и Spring-экземпляры на обоих аккаунтах.
 
-Создать repository variable `HELIOS_DEPLOY_ENABLED=true` только после подготовки обеих учётных записей, общей БД и S3 endpoint. Настроить GitHub Environment `helios` без required reviewers, если нужен автоматический запуск без ручного подтверждения. Добавить следующие variables:
+По умолчанию используются SSH-алиасы `helios` и `helios2`, а пути runtime берутся из значений в `deploy-wildfly.sh`. Если нужны другие алиасы, каталоги или публичный адрес, их можно переопределить переменными окружения перед запуском, например:
 
-| Variable | Назначение |
-| --- | --- |
-| `HELIOS_SSH_HOST` | SSH имя/IP общей машины |
-| `HELIOS_SSH_PORT` | SSH порт; например `2222` |
-| `HELIOS_PRIMARY_USER` | пользователь первого аккаунта |
-| `HELIOS_SECONDARY_USER` | пользователь второго аккаунта |
-| `HELIOS_PRIMARY_DIR` | абсолютный home-путь первого runtime, например `/home/studs/s389491/soa-lab2` |
-| `HELIOS_SECONDARY_DIR` | абсолютный home-путь второго runtime, например `/home/studs/s408614/soa-lab3` |
-| `HELIOS_PUBLIC_HOST` | адрес публичного gateway |
+```bash
+HOST=helios SECOND_HOST=helios2 PUBLIC_HOST=helios.cs.ifmo.ru ./deploy.sh
+```
 
-Добавить environment secrets `HELIOS_PRIMARY_SSH_KEY`, `HELIOS_SECONDARY_SSH_KEY` и `HELIOS_KNOWN_HOSTS`. Последний должен содержать заранее проверенную host key запись для фактических host/port. SSH public keys нужно установить в `authorized_keys` соответствующих аккаунтов. Runner должен иметь сетевой маршрут к SSH порту Helios; это отдельно проверяется при первом запуске Actions.
+Настрой локальные SSH-алиасы в `~/.ssh/config` и добавь соответствующие ключи в `ssh-agent`/Keychain. Скрипту не нужны GitHub secrets и ему нельзя передавать пароли аргументами командной строки. На серверах заранее должны находиться приватные `.env` и `.orgdirectory.env`; deploy передаёт только код и миграции, но не копирует секреты.
 
-На общем PostgreSQL один раз создать роль и schema по [ops/postgres/provision-orgdirectory-role.sql](../ops/postgres/provision-orgdirectory-role.sql), затем задать пароль роли через `psql \password soa_orgdirectory`. На обоих аккаунтах заранее создать `.orgdirectory.env` из `wildfly/.orgdirectory.env.example`, настроить один и тот же shared PostgreSQL/S3/Consul, одинаковый `ORGANIZATION_INTERNAL_TOKEN` и выполнить `chmod 600`. На основном аккаунте также нужен приватный `.env` для WildFly, включающий тот же `SOA_INTERNAL_API_TOKEN`; его пример — `wildfly/.env.example`. CI не передаёт эти файлы и не умеет безопасно создать отсутствующие серверные секреты.
+На общем PostgreSQL один раз создать роль и schema по [ops/postgres/provision-orgdirectory-role.sql](../ops/postgres/provision-orgdirectory-role.sql), затем задать пароль роли через `psql \password soa_orgdirectory`. На обоих аккаунтах заранее создать `.orgdirectory.env` из `wildfly/.orgdirectory.env.example`, настроить один и тот же shared PostgreSQL/S3/Consul, одинаковый `ORGANIZATION_INTERNAL_TOKEN` и выполнить `chmod 600`. На основном аккаунте также нужен приватный `.env` для WildFly, включающий тот же `SOA_INTERNAL_API_TOKEN`; его пример — `wildfly/.env.example`.
 
 ### S3 на Helios
 
-Локальный интеграционный S3 backend — RustFS в Docker. Текущие Helios аккаунты работают на общей FreeBSD машине без Docker/Podman, поэтому этот Compose контейнер не является production установкой и CI не ставит его на Helios. У обоих аккаунтов должен быть endpoint S3, доступный по сети, с постоянным хранилищем, отдельными credentials и приватным bucket. Можно разместить S3 backend на отдельном Linux узле или использовать уже доступный совместимый сервис. Если S3 endpoint ещё не готов, оставить `HELIOS_DEPLOY_ENABLED` выключенным: readiness Spring будет `503`, а деплой второго экземпляра не пройдёт.
+Локальный интеграционный S3 backend — RustFS в Docker. Текущие Helios аккаунты работают на общей FreeBSD машине без Docker/Podman, поэтому этот Compose контейнер не является production установкой и CI не ставит его на Helios. У обоих аккаунтов должен быть endpoint S3, доступный по сети, с постоянным хранилищем, отдельными credentials и приватным bucket. Можно разместить S3 backend на отдельном Linux узле или использовать уже доступный совместимый сервис. Если S3 endpoint ещё не готов, не запускай `./deploy.sh`: readiness Spring будет `503`, а второй экземпляр не сможет стартовать.
 
-`deploy-wildfly.sh` ожидает Java 17+, SSH/rsync, рабочий PostgreSQL, Consul и HAProxy на сервере. Он не устанавливает PostgreSQL или S3 storage и не меняет удалённые системные firewall правила.
+`deploy.sh` ожидает Java 17+, Bun, работающий Docker, Python 3, SSH и rsync на локальной машине. На серверах должны быть доступны PostgreSQL, Consul и HAProxy. Скрипт не устанавливает PostgreSQL или S3 storage, не создаёт серверные секреты и не меняет удалённые системные firewall правила.
 
 ## Ключевые файлы
 
@@ -120,5 +113,5 @@ Deploy использует GitHub Environment `helios`, последовате�
 - `organization-web/.../InternalLab3Resource.kt` — закрытые batch/snapshot endpoints.
 - `organization-ejb/.../OrganizationRepository.kt` — SQL aggregation и изменение исходной revision.
 - `wildfly/compose.yaml` — локальный полный стек.
-- `scripts/package-release.sh`, `deploy-wildfly.sh`, `.github/workflows/ci.yml` — immutable release и deploy flow.
+- `deploy.sh`, `deploy-wildfly.sh`, `.github/workflows/ci.yml` — локальный deploy flow и CI проверки.
 - `wildfly/.orgdirectory.env.example` и `wildfly/.env.example` — только шаблоны, без рабочих секретов.

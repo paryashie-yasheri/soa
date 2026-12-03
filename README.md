@@ -121,9 +121,9 @@ The local full stack is in `wildfly/compose.yaml`: WildFly, Consul, PostgreSQL, 
 
 The user interface includes a payroll scenario form, async status polling, CSV/PDF downloads and the mock document workflow. The calculation is explicitly a scenario model: the existing `salary` field has no currency or period metadata, so this version assumes monthly RUB and uses submitted growth/volatility assumptions. It is not a trained statistical forecast.
 
-CI in `.github/workflows/ci.yml` builds and tests each push and pull request. A push to `main` deploys the tested immutable release only when repository variable `HELIOS_DEPLOY_ENABLED=true`. See [the redesign and deployment guide](docs/lab3-redesign.md) for the architecture, operational limits, S3 requirements, and the GitHub variables/secrets to configure. The deployment scripts never copy server private TLS keys, database passwords or `.orgdirectory.env` from CI.
+CI in `.github/workflows/ci.yml` builds and tests each push and pull request; it has no server credentials and never deploys. To build, run the full local verification suite, and deploy to both Helios accounts with one command, configure SSH aliases `helios` and `helios2`, then run `./deploy.sh`. Server TLS keys, database passwords and `.orgdirectory.env` stay on the servers. See [the redesign and deployment guide](docs/lab3-redesign.md) for the architecture and server prerequisites.
 
-The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. The remote deployment therefore runs two Spring processes with separate homes, not two machine-level fault domains. Both must reach one shared PostgreSQL database, one shared S3 endpoint and one Consul agent. A persistent S3-compatible endpoint must be provisioned before enabling the deployment gate; the RustFS Docker service in Compose is for local integration testing only.
+The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. The remote deployment therefore runs two Spring processes with separate homes, not two machine-level fault domains. Both must reach one shared PostgreSQL database, one shared S3 endpoint and one Consul agent. A persistent S3-compatible endpoint must be provisioned before running `./deploy.sh`; the RustFS Docker service in Compose is for local integration testing only.
 
 Useful commands:
 
@@ -131,6 +131,7 @@ Useful commands:
 ./gradlew test                         # unit + full Compose E2E; stack stops after tests
 ./gradlew :e2e-tests:openapiExamples   # contract examples against the Compose stack
 ./scripts/package-release.sh          # build an immutable tar.gz release
+./deploy.sh                           # verify, build and deploy to both Helios accounts
 ```
 
 Frontend development uses Bun 1.3+ and Java 17+:
