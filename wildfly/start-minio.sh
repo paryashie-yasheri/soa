@@ -4,6 +4,10 @@ umask 077
 
 DIR="${DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 ENV_FILE="${MINIO_ENV_FILE:-$DIR/.minio.env}"
+[[ -r "$ENV_FILE" ]] || { echo "Missing private MinIO credentials: $ENV_FILE" >&2; exit 1; }
+set -a
+source "$ENV_FILE"
+set +a
 BIN="${MINIO_BIN:-$HOME/.local/soa-lab3/bin/minio}"
 DATA_DIR="${MINIO_DATA_DIR:-$HOME/.local/share/soa-lab3/minio}"
 ADDRESS="${MINIO_ADDRESS:-127.0.0.1:61823}"
@@ -12,15 +16,11 @@ PID_FILE="$DIR/run/minio.pid"
 LOG_FILE="$DIR/logs/minio.log"
 
 [[ -x "$BIN" ]] || { echo "Missing user-local MinIO binary: $BIN" >&2; exit 1; }
-[[ -r "$ENV_FILE" ]] || { echo "Missing private MinIO credentials: $ENV_FILE" >&2; exit 1; }
 if curl -fsS --max-time 2 "http://$ADDRESS/minio/health/live" >/dev/null 2>&1; then
   echo "MinIO is already ready at http://$ADDRESS"
   exit 0
 fi
 
-set -a
-source "$ENV_FILE"
-set +a
 [[ -n "${MINIO_ROOT_USER:-}" && -n "${MINIO_ROOT_PASSWORD:-}" ]] || {
   echo "MINIO_ROOT_USER and MINIO_ROOT_PASSWORD are required in $ENV_FILE" >&2
   exit 1

@@ -3,6 +3,9 @@ package ru.ifmo.soa.core
 import org.springframework.stereotype.Component
 import org.springframework.beans.factory.annotation.Value
 import com.fasterxml.jackson.databind.ObjectMapper
+import jakarta.annotation.PostConstruct
+import jakarta.annotation.PreDestroy
+import ru.ifmo.soa.discovery.ConsulEndpoints
 import org.w3c.dom.Element
 import java.io.StringReader
 import java.io.StringWriter
@@ -41,9 +44,15 @@ class OrganizationApiRepository(
     @Value("\${organization.service.url:https://localhost:61811}") private val fallbackBase: String,
     @Value("\${organization.consul.url:http://localhost:8500}") private val consulUrl: String,
     @Value("\${organization.internal.token:}") private val internalToken: String,
-    private val json: ObjectMapper,
+    json: ObjectMapper,
 ) : OrganizationGateway {
-    @Volatile private var discoveredEndpoint: CachedEndpoint? = null
+    private val discovery = ConsulEndpoints(URI.create(fallbackBase), consulUrl, "soa-organizations", json)
+
+    @PostConstruct
+    fun startDiscovery() = discovery.start()
+
+    @PreDestroy
+    fun stopDiscovery() = discovery.close()
 
     private val client: HttpClient by lazy {
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build()
@@ -152,41 +161,9 @@ class OrganizationApiRepository(
 
     private fun encode(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8)
 
-    private fun resolveOrganizationService(): String {
-        discoveredEndpoint?.takeIf { it.expiresAtMillis > System.currentTimeMillis() }?.let { return it.url }
-        if (consulUrl.isBlank()) return fallbackBase
-        val entries = try {
-            val request = HttpRequest.newBuilder(
-                URI.create(consulUrl.trimEnd('/') + "/v1/health/service/soa-organizations?passing=true")
-            ).timeout(Duration.ofSeconds(2)).GET().build()
-            val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() !in 200..299) return useFallbackBriefly()
-            json.readTree(response.body())
-        } catch (_: Exception) {
-            return useFallbackBriefly()
-        }
-        if (!entries.isArray) throw DirectoryFault(503, "Некорректный ответ Consul")
-        val endpoints = entries.mapNotNull { entry ->
-            val service = entry.path("Service")
-            val address = service.path("Address").asText()
-                .ifBlank { entry.path("Node").path("Address").asText() }
-            val port = service.path("Port").asInt()
-            if (address.isBlank() || port !in 1..65535) null
-            else "https://$address:$port"
-        }
-        val endpoint = endpoints.randomOrNull()
+    private fun resolveOrganizationService(): String =
+        discovery.current().randomOrNull()?.toString()
             ?: throw DirectoryFault(503, "Нет доступных экземпляров Organization Service")
-        discoveredEndpoint = CachedEndpoint(endpoint, System.currentTimeMillis() + 5_000)
-        return endpoint
-    }
-
-    private fun useFallbackBriefly(): String {
-        discoveredEndpoint = CachedEndpoint(fallbackBase, System.currentTimeMillis() + 5_000)
-        return fallbackBase
-    }
-
 }
 
 class DirectoryTimeout : RuntimeException()
-
-private data class CachedEndpoint(val url: String, val expiresAtMillis: Long)

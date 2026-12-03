@@ -6,6 +6,7 @@ x-caller-env: &caller-env
   CONSUL_SERVICE_ADDRESS: 127.0.0.1
   ORGDIR_DB_URL: jdbc:postgresql://db:5432/studs
   ORGDIR_S3_ENDPOINT: http://127.0.0.1:61823
+  ORGDIR_S3_CONSUL_SERVICE: soa-minio
   ORGDIR_S3_ACCESS_KEY: helios-e2e-storage
   ORGDIR_S3_SECRET_KEY: helios-e2e-storage-password
   ORGDIR_S3_BUCKET: soa-reports
@@ -37,7 +38,7 @@ x-caller: &caller
     wildfly:
       condition: service_healthy
     minio:
-      condition: service_started
+      condition: service_healthy
 
 services:
   # Helios accounts share a machine and its loopback. Keep that behavior
@@ -54,7 +55,7 @@ services:
         aliases: [app]
     command: agent -dev -node=soa-lab3 -config-file=/etc/helios.hcl -bind=127.0.0.1 -client=127.0.0.1
     volumes:
-      - ./consul.hcl:/etc/helios.hcl:ro
+      - ../../consul/helios.hcl:/etc/helios.hcl:ro
     healthcheck:
       test: [CMD, consul, members, -http-addr=http://127.0.0.1:61818]
       interval: 2s
@@ -86,6 +87,8 @@ services:
         SOA_HTTPS_PORT: 61813
         SOA_HTTPS_REDIRECT_PORT: 61815
     network_mode: service:consul
+    volumes:
+      - ../../wildfly/register-minio.sh:/register-minio.sh:ro
     command: ["/opt/jboss/wildfly/bin/standalone.sh", "-b", "127.0.0.1", "-Djboss.management.http.port=61812"]
     environment:
       JAVA_OPTS: -Xms64m -Xmx384m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m
@@ -123,11 +126,17 @@ services:
       GOMAXPROCS: 2
       MINIO_ROOT_USER: helios-e2e-storage
       MINIO_ROOT_PASSWORD: helios-e2e-storage-password
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, "http://127.0.0.1:61823/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   caller1:
     <<: *caller
     environment:
       <<: *caller-env
+      ORGDIR_S3_ENDPOINT: http://127.0.0.1:1
       SERVER_PORT: 61816
       CONSUL_SERVICE_ID: soa-orgdirectory-1
       CONSUL_REGISTRATION_ENABLED: "true"
@@ -188,6 +197,11 @@ services:
 
 volumes:
   minio-data:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=${HELIOS_PRIMARY_FREE_MIB:-88}m,mode=0700"
 
 networks:
   default:

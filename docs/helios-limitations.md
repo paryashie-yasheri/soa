@@ -6,7 +6,9 @@ account runs WildFly, Consul, MinIO, HAProxy, and the first
 Spring replica. The secondary account runs the second Spring replica.
 The replicas share PostgreSQL and MinIO. Each replica's queue, cache and
 report metadata live in its own PostgreSQL schema. HAProxy uses source-IP affinity
-to keep a client's report flow on the owning replica. If that replica leaves
+to keep a client's report flow on the owning replica. Each caller registers
+a replica-specific tag, so its Consul SRV record maps to a stable HAProxy slot.
+The deployment waits for both slots before declaring the gateway ready. If that replica leaves
 the pool, the other replica can serve new reports and returns 404 for report
 IDs it does not own.
 
@@ -31,9 +33,15 @@ ssh helios2 'zfs get -Hp -o property,value userquota@$(id -un),userused@$(id -un
 The E2E test stages a full release against the measured free-space budgets.
 It counts the uploaded EAR and UI WAR plus WildFly's copies, the Spring JAR
 for each account, the JDBC module, the test's MinIO data, and an 8 MiB log
-allowance per account. The test models a release update with infrastructure
+allowance per account. MinIO uses a disposable, quota-sized filesystem so its free-space checks
+see a dedicated filesystem. The verifier counts its usage against the same
+primary account budget as the release files.
+The test models a release update with infrastructure
 already installed. Use `HELIOS_PRIMARY_FREE_MIB` and
-`HELIOS_SECONDARY_FREE_MIB` to replace the recorded headroom values.
+`HELIOS_SECONDARY_FREE_MIB` to replace the recorded headroom values locally.
+Use the ZFS commands above to refresh these values before a local E2E run.
+Build MinIO on a local Docker host. The stripped FreeBSD binary is about
+106 MiB, so an account with 88 MiB free cannot stage a second copy.
 
 ## JVM and process budgets
 
@@ -41,7 +49,9 @@ On both accounts, plain `java -version` failed while trying to reserve about
 29 GiB of heap. Java 21 started on both with the caller's bounded JVM flags.
 The caller and migration launcher default to a 256 MiB maximum Java heap.
 WildFly defaults to 384 MiB. JVM flags also bound the code cache and
-compressed class space and expose two processors.
+compressed class space and expose two processors. The deployment also bounds
+`keytool` to a 96 MiB Java heap so it can read and preserve the existing TLS
+identity under the account limits.
 
 The account-level FreeBSD resource-control rules were inaccessible from both
 accounts. Docker applies explicit test budgets with extra swap disabled.

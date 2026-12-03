@@ -19,7 +19,7 @@ python3 -m pip install -r e2e-tests/requirements.txt
 ./gradlew :e2e-tests:openapiExamples
 ```
 
-This reads both source specifications and executes all explicit XML examples against the disposable Compose stack. It checks request payloads, response XML, documented operations, and specified error responses. Failure cases use only the local test database and temporary upstream stubs. The script verifies the local container port mapping and database identity before making changes; it has no remote-target option.
+This reads both source specifications and executes all explicit XML examples against the disposable Compose stack. It checks request payloads, response XML, documented operations, and specified error responses. Failure cases use only the local test database and temporary upstream stubs. The full suite verifies the local container port mapping and database identity before making changes.
 
 The report is `e2e-tests/build/reports/openapi-examples.json`. Adding an explicit example requires a matching scenario in the runner. Live-document checks also verify that request schemas and examples match the source contracts.
 
@@ -43,11 +43,22 @@ uses the observed HAProxy and Consul releases and Java 21 for the callers.
 The suite tests the public XML operations through the gateway, legacy HTTP
 redirect and TLS passthrough, Consul discovery and replica exclusion/recovery,
 report affinity and schema isolation, and the MinIO download and document
-workflow. On failure it prints service diagnostics before removing the isolated
-containers, network and volumes. CI and the local deployment gate both run it.
+workflow. It also checks that both HAProxy listeners use WildFly's SRV record
+and its direct fallback, and that Spring uses the Consul HTTP API to discover
+MinIO before falling back to the configured endpoint. On failure it prints
+service diagnostics before removing the isolated
+containers, network and volumes. CI runs it, and it can be run locally with the command above.
 
 The [Helios limits guide](../docs/helios-limitations.md) describes the
 measured quotas, staging budgets, and per-service memory caps.
 
 The environment uses Linux containers and local credentials. The deploy script
 still checks SSH access and private configuration on Helios before updating it.
+
+## Check a deployed Helios gateway
+
+With PyYAML installed, run `./e2e-tests/scripts/verify-helios-openapi.sh`.
+It opens a temporary loopback SSH forward, verifies TLS with the Helios
+certificate, compares both bundled OpenAPI contracts and the WildFly
+generated document, and checks representative GET responses and XML errors.
+The full example suite uses disposable data and controlled failures in Compose.

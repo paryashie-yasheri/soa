@@ -89,7 +89,7 @@ The public Lab 2 URLs, methods, XML payloads and status codes remain intact. The
 ./deploy.sh
 ```
 
-Скрипт проверяет локальные Java, Bun, Docker и SSH, проверяет доступность обоих SSH-алиасов, создаёт временное Python-окружение для OpenAPI-проверок, запускает сборку и полный набор тестов, затем передаёт собранные EAR/WAR/JAR и PostgreSQL-драйвер в `deploy-wildfly.sh`. Временные файлы удаляются при выходе. После прохождения тестов deploy-скрипт запускает миграции и обновляет WildFly и Spring-экземпляры на обоих аккаунтах.
+Скрипт проверяет SSH-доступ, собирает EAR/WAR/JAR и PostgreSQL-драйвер и передаёт их в `deploy-wildfly.sh`. После выкладки скрипт проверяет OpenAPI через SSH-туннель и выводит статусы Consul. Локальные тесты запускаются отдельно.
 
 По умолчанию используются SSH-алиасы `helios` и `helios2`, а пути runtime берутся из значений в `deploy-wildfly.sh`. Если нужны другие алиасы, каталоги или публичный адрес, их можно переопределить переменными окружения перед запуском, например:
 
@@ -105,7 +105,7 @@ HOST=helios SECOND_HOST=helios2 PUBLIC_HOST=helios.cs.ifmo.ru ./deploy.sh
 
 Локальный Compose использует RustFS. На Helios deploy запускает уже установленный в домашнем каталоге MinIO под учётной записью `s389491`: API слушает `127.0.0.1:61823`, console — `127.0.0.1:61824`, данные лежат в `~/.local/share/soa-lab3/minio`. Секреты хранятся в приватных `.minio.env` и `.orgdirectory.env`; оба аккаунта используют один bucket через loopback. Это временный стенд для лабораторной, не production storage. После перезапуска самого процесса его можно запустить командой `bash /home/studs/s389491/soa-lab2/start-minio.sh`; deploy делает это автоматически.
 
-`deploy.sh` ожидает Java 17+, Bun, Docker, Python 3, SSH и rsync локально. PostgreSQL должен быть доступен обоим аккаунтам. На Helios deploy запускает пользовательский MinIO, при необходимости собирает HAProxy и использует пользовательский Consul/WildFly. Он не устанавливает системные пакеты, не меняет firewall и не передаёт серверные секреты.
+`deploy.sh` ожидает Java 17+, Bun, Python 3, SSH и rsync локально. PostgreSQL должен быть доступен обоим аккаунтам. На Helios deploy запускает пользовательский MinIO, при необходимости собирает HAProxy и использует пользовательский Consul/WildFly. Он не устанавливает системные пакеты, не меняет firewall и не передаёт серверные секреты.
 
 ## Ключевые файлы
 

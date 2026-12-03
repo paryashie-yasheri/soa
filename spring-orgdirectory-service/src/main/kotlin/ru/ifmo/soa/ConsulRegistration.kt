@@ -28,6 +28,7 @@ class ConsulRegistration(private val environment: Environment, private val json:
         val body = json.writeValueAsString(mapOf(
             "ID" to serviceId,
             "Name" to "soa-orgdirectory",
+            "Tags" to listOf(serviceId),
             "Address" to address,
             "Port" to port,
             "Check" to mapOf(

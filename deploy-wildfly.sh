@@ -46,17 +46,24 @@ for artifact in "$EAR" "$SPRING_JAR" "$UI_WAR" "$POSTGRES_DRIVER_JAR" "$ARTIFACT
   [[ -s "$artifact" ]] || { echo "Missing or empty release artifact: $artifact" >&2; exit 1; }
 done
 
+echo "==> Checking MinIO provisioning on $HOST"
+ssh "$HOST" "test -x \$HOME/.local/soa-lab3/bin/minio && test -r '$REMOTE_DIR/.minio.env'" || {
+  echo "Provision the user-local MinIO binary and $REMOTE_DIR/.minio.env before deploying. See doc/deploy.md." >&2
+  exit 1
+}
+
 echo "==> Preparing $HOST:$REMOTE_DIR"
-ssh "$HOST" "command -v rsync >/dev/null && umask 077 && mkdir -p '$REMOTE_DIR/deployments' '$REMOTE_DIR/tls' '$REMOTE_DIR/logs' '$REMOTE_DIR/modules/org/postgresql/main' '$REMOTE_DIR/swagger' '$REMOTE_DIR/openapi' '$REMOTE_DIR/haproxy'"
+ssh "$HOST" "command -v rsync >/dev/null && umask 077 && mkdir -p '$REMOTE_DIR/deployments' '$REMOTE_DIR/tls' '$REMOTE_DIR/logs' '$REMOTE_DIR/modules/org/postgresql/main' '$REMOTE_DIR/swagger' '$REMOTE_DIR/openapi' '$REMOTE_DIR/haproxy' '$REMOTE_DIR/consul'"
 
 echo "==> Uploading the deployment bundle"
 rsync --progress -t --checksum -- "$EAR" "$HOST:$REMOTE_DIR/deployments/organization-service.ear"
 rsync --progress -t --checksum -- "$SPRING_JAR" "$HOST:$REMOTE_DIR/spring-orgdirectory-service.jar"
 rsync --progress -t --checksum -- "$UI_WAR" "$HOST:$REMOTE_DIR/deployments/ui.war"
 rsync --progress -t --checksum -- "$ARTIFACT_DIR/postgresql-module/module.xml" "$POSTGRES_DRIVER_JAR" "$HOST:$REMOTE_DIR/modules/org/postgresql/main/"
-rsync --progress -t --checksum -- "$ROOT/wildfly/configure-wildfly.sh" "$ROOT/wildfly/setup-wildfly.sh" "$ROOT/wildfly/setup-proxy.sh" "$ROOT/wildfly/install-haproxy.sh" "$ROOT/wildfly/.env.example" "$ROOT/wildfly/.orgdirectory.env.example" "$ROOT/wildfly/start-minio.sh" "$HOST:$REMOTE_DIR/"
+rsync --progress -t --checksum -- "$ROOT/wildfly/configure-wildfly.sh" "$ROOT/wildfly/setup-wildfly.sh" "$ROOT/wildfly/setup-proxy.sh" "$ROOT/wildfly/install-haproxy.sh" "$ROOT/wildfly/.env.example" "$ROOT/wildfly/.orgdirectory.env.example" "$ROOT/wildfly/start-minio.sh" "$ROOT/wildfly/register-minio.sh" "$HOST:$REMOTE_DIR/"
 
 rsync --progress -t --checksum -- "$ROOT/swagger/build.sh" "$HOST:$REMOTE_DIR/swagger/"
+rsync --progress -t --checksum -- "$ROOT/consul/helios.hcl" "$HOST:$REMOTE_DIR/consul/helios.hcl"
 rsync --progress -t --checksum -- "$ROOT/haproxy/helios.cfg" "$HOST:$REMOTE_DIR/haproxy/helios.cfg"
 rsync --progress -t --checksum -- "$ROOT/run-lab3-caller.sh" "$HOST:$REMOTE_DIR/run-lab3-caller.sh"
 rsync --progress -t --checksum -- "$ROOT/run-orgdirectory-migrations.sh" "$HOST:$REMOTE_DIR/run-orgdirectory-migrations.sh"
@@ -73,6 +80,9 @@ ssh "$HOST" "cd '$REMOTE_DIR' && if [ ! -x \$HOME/.local/bin/haproxy ]; then bas
 
 echo "==> Installing and starting WildFly on $HOST"
 ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' '$REMOTE_DIR/run-orgdirectory-migrations.sh' && DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' SCHEMA='$SCHEMA' '$REMOTE_DIR/setup-wildfly.sh'"
+
+echo "==> Registering MinIO in Consul"
+ssh "$HOST" "DIR='$REMOTE_DIR' bash '$REMOTE_DIR/register-minio.sh'"
 
 echo "==> Deploying the second caller to $SECOND_HOST"
 "$ROOT/deploy-second-caller.sh"

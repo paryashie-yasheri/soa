@@ -33,7 +33,7 @@ fi
 SOA_KEYSTORE_PASSWORD="${SOA_KEYSTORE_PASSWORD:-changeit}"
 SOA_TRUSTSTORE_PASSWORD="${SOA_TRUSTSTORE_PASSWORD:-$SOA_KEYSTORE_PASSWORD}"
 SOA_EJB_POOL_SIZE="${SOA_EJB_POOL_SIZE:-20}"
-SOA_CONSUL_URL="${SOA_CONSUL_URL:-http://127.0.0.1:8500}"
+SOA_CONSUL_URL="${SOA_CONSUL_URL:-http://127.0.0.1:61818}"
 SOA_CONSUL_SERVICE_ADDRESS="${SOA_CONSUL_SERVICE_ADDRESS:-127.0.0.1}"
 SOA_CONSUL_SERVICE_PORT="${SOA_CONSUL_SERVICE_PORT:-$SOA_HTTPS_PORT}"
 SOA_INTERNAL_API_TOKEN="${SOA_INTERNAL_API_TOKEN:-}"
@@ -59,14 +59,8 @@ if ! consul_ready 2>/dev/null; then
   SOA_CONSUL_URL=http://127.0.0.1:61818
   if ! consul_ready 2>/dev/null; then
   log "Starting a loopback Consul agent for Lab 3"
-  GOMAXPROCS=2 nohup "$consul_bin" agent -dev -node=soa-lab3 -hcl='ports { http = 61818
-      server = 61819
-      serf_lan = 61820
-      serf_wan = 61821
-      dns = 61822
-      grpc = -1
-      grpc_tls = -1
-    } dns_config { only_passing = true }'  -bind=127.0.0.1 -client=127.0.0.1 \
+  GOMAXPROCS=2 nohup "$consul_bin" agent -dev -node=soa-lab3 \
+    -config-file="$DIR/consul/helios.hcl" -bind=127.0.0.1 -client=127.0.0.1 \
     >"$DIR/logs/consul.log" 2>&1 </dev/null &
   consul_pid=$!
   for _ in $(seq 1 30); do
@@ -186,6 +180,11 @@ if ! grep -Eq '^SOA_TRUSTSTORE_PASSWORD=' "$DIR/.env"; then
 fi
 chmod 600 "$DIR/.env"
 
+# FreeBSD may reject Java's default memory reservation even for keytool.
+keytool() {
+  command keytool -J-Xms16m -J-Xmx96m -J-XX:CompressedClassSpaceSize=32m \
+    -J-XX:ReservedCodeCacheSize=48m -J-XX:ActiveProcessorCount=2 -J-XX:+UseSerialGC "$@"
+}
 # Keep the self-signed identity stable across releases; generated keys stay on the server.
 mkdir -p "$DIR/tls"
 if [[ ! -s "$DIR/tls/server.p12" ]]; then
@@ -194,6 +193,8 @@ if [[ ! -s "$DIR/tls/server.p12" ]]; then
     -keypass "$SOA_KEYSTORE_PASSWORD" -validity 825 -dname "CN=$SOA_PUBLIC_HOST, OU=SOA Lab, O=IFMO, C=RU" \
     -ext "SAN=dns:localhost,dns:app,dns:$SOA_PUBLIC_HOST,ip:127.0.0.1"
 fi
+# Distinguish an unreadable keystore or JVM failure from a missing alias.
+keytool -list -keystore "$DIR/tls/server.p12" -storepass "$SOA_KEYSTORE_PASSWORD" >/dev/null
 if keytool -list -keystore "$DIR/tls/server.p12" -storepass "$SOA_KEYSTORE_PASSWORD" \
   -alias soa-lab3 >/dev/null 2>&1; then
   SOA_CERT_ALIAS=soa-lab3
@@ -262,7 +263,7 @@ install -m 600 "$DIR/tls/truststore.p12" "$WILDFLY_HOME/standalone/configuration
 # configure-wildfly.sh is idempotent, so it runs on every deployment to pick up changes to
 # the database, port or credentials.
 log "Applying WildFly configuration"
-WILDFLY_HOME="$WILDFLY_HOME" "$DIR/configure-wildfly.sh"
+SOA_DISABLE_LEGACY_DEPLOYMENTS=true WILDFLY_HOME="$WILDFLY_HOME" "$DIR/configure-wildfly.sh"
 
 # Migrate the old deployment's fixed 1 GiB heap to the runtime options below.
 if grep -q 'soa-truststore.p12' "$WILDFLY_HOME/bin/standalone.conf"; then

@@ -85,6 +85,18 @@ $(cat "$WORK/remoting.cli")
 stop-embedded-server
 CLI_EOF
 
+legacy_commands=""
+if [[ "${SOA_DISABLE_LEGACY_DEPLOYMENTS:-false}" == true ]]; then
+  for archive in ROOT.war orgdirectory.war; do
+    legacy_commands+="$(cat <<CLI_EOF
+if (result == true) of /deployment=$archive:read-attribute(name=enabled)
+  /deployment=$archive:undeploy()
+end-if
+CLI_EOF
+)"$'\n'
+  done
+fi
+
 cat > "$WORK/update.cli" <<CLI_EOF
 embed-server --server-config=standalone.xml --std-out=echo
 $(cat "$WORK/remoting.cli")
@@ -136,6 +148,7 @@ if (outcome != success) of /system-property=soa.consul.service.port:read-resourc
 else
   /system-property=soa.consul.service.port:write-attribute(name=value, value="\${env.SOA_CONSUL_SERVICE_PORT}")
 end-if
+${legacy_commands}
 stop-embedded-server
 CLI_EOF
 

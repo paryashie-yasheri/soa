@@ -63,6 +63,10 @@ def expect_callers(expected):
     assert actual == expected, actual
 
 
+def expect_no_passing(service):
+    assert not passing(service), service
+
+
 def maintenance(service_id, enabled):
     request(CONSUL, f"/v1/agent/service/maintenance/{service_id}?enable={str(enabled).lower()}", method="PUT")
 
@@ -124,6 +128,8 @@ def verify():
     print("Waiting for both callers and the Organization Service in Consul")
     eventually("both passing callers", lambda: expect_callers(CALLERS), timeout=180)
     assert list(passing("soa-organizations").values()) == [61813]
+    assert list(passing("soa-minio").values()) == [61823]
+    eventually("both routes installed in HAProxy", lambda: gateway("/_ready"))
 
     print("Checking HTTPS routing, the legacy redirect and XML APIs")
     _, headers = request(61811, "/ui/?demo=1", 308, host="app")
@@ -158,6 +164,11 @@ def verify():
         gateway(url, headers={"X-Internal-Token": "helios-e2e-internal-token"})
     eventually("gateway discovery", lambda: gateway("/orgdirectory/order/name/false"))
     gateway("/orgdirectory/health")
+    missing, headers = gateway("/orgdirectory/not-an-endpoint", 404)
+    assert headers.get_content_type() == "application/xml", headers
+    error = ET.fromstring(missing)
+    assert error.findtext("code") == "404"
+    assert error.findtext("message") == "Запрошенная ручка не найдена"
     assert b"Helios E2E" in gateway("/orgdirectory/filter/employees/1/1")[0]
 
     print("Submitting, polling, downloading and approving a report through the gateway")
@@ -217,6 +228,27 @@ def verify():
     gateway(f"{org}/employees/{employee_id}", 204, method="DELETE")
     gateway(org, 204, method="DELETE")
     gateway(org, 404)
+    print("Checking WildFly and MinIO discovery fallbacks")
+    maintenance("soa-organizations", True)
+    try:
+        eventually("WildFly excluded from discovery", lambda: expect_no_passing("soa-organizations"))
+        # Allow HAProxy to expire the SRV answer before exercising both backup routes.
+        for _ in range(7):
+            gateway("/organizations")
+            request(61811, "/organizations", tls=True, host="app")
+            time.sleep(1)
+    finally:
+        maintenance("soa-organizations", False)
+
+    maintenance("soa-minio", True)
+    try:
+        eventually("MinIO excluded from discovery", lambda: expect_no_passing("soa-minio"))
+        eventually("caller with unusable fallback loses storage access", lambda: request(CALLERS["soa-orgdirectory-1"], "/health", 503))
+        request(CALLERS["soa-orgdirectory-2"], "/health")
+    finally:
+        maintenance("soa-minio", False)
+    eventually("caller rediscovers MinIO", lambda: request(CALLERS["soa-orgdirectory-1"], "/health"))
+
     check_disk_headroom(*budgets)
     print("Helios deployment E2E passed")
 

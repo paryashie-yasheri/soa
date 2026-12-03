@@ -47,7 +47,21 @@ if [[ "$REPLICA_ONLY" == true ]]; then names=(orgdirectory2); fi
 for name in "${names[@]}"; do
   if [[ -f "$DIR/run/$name.pid" ]]; then
     old_pid="$(cat "$DIR/run/$name.pid")"
-    kill "$old_pid" 2>/dev/null || true
+    if [[ "$old_pid" =~ ^[1-9][0-9]*$ ]]; then
+      old_command="$(ps -ww -p "$old_pid" -o args= 2>/dev/null || true)"
+      if [[ "$old_command" == *" -jar $JAR" ]]; then
+        kill "$old_pid" 2>/dev/null || true
+        for _ in $(seq 1 30); do
+          old_command="$(ps -ww -p "$old_pid" -o args= 2>/dev/null || true)"
+          [[ "$old_command" == *" -jar $JAR" ]] || break
+          sleep 1
+        done
+        if [[ "$old_command" == *" -jar $JAR" ]]; then
+          echo "Previous caller $name did not stop (PID $old_pid)" >&2
+          exit 1
+        fi
+      fi
+    fi
     rm -f "$DIR/run/$name.pid"
   fi
 done
@@ -69,6 +83,7 @@ for instance in "${instances[@]}"; do
     SERVER_TOMCAT_ACCESSLOG_PATTERN='%t %a "%r" %s %b %D' \
     ORGANIZATION_SERVICE_URL="$ORGANIZATION_SERVICE_URL" \
     ORGANIZATION_INTERNAL_TOKEN="$ORGANIZATION_INTERNAL_TOKEN" \
+    ORGDIR_S3_CONSUL_SERVICE="${ORGDIR_S3_CONSUL_SERVICE-soa-minio}" \
     nohup "$JAVA_BIN" -Xms32m "-Xmx${SOA_CALLER_MAX_HEAP:-256m}" -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=48m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Djavax.net.ssl.trustStore="$TRUSTSTORE" \
       -Djavax.net.ssl.trustStorePassword="$SOA_TRUSTSTORE_PASSWORD" \
       -Djavax.net.ssl.trustStoreType=PKCS12 -jar "$JAR" \
@@ -91,6 +106,7 @@ for port in "$first_port" "$((first_port+1))"; do
   curl -fsS --max-time 5 --retry 30 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/health" >/dev/null
 done
 gateway_port="${SOA_GATEWAY_PORT:-61815}"
+curl -fkSs --max-time 5 --retry 30 --retry-connrefused --retry-delay 1 "https://localhost:$gateway_port/_ready" >/dev/null
 curl -fkSs --retry 10 --retry-connrefused --retry-delay 1 "https://localhost:$gateway_port/orgdirectory/order/name/false" >/dev/null
 if [[ -n "${SOA_PROXY_PORT:-}" ]]; then
   curl -fkSs --max-time 10 "https://localhost:$SOA_PROXY_PORT/organizations" >/dev/null
