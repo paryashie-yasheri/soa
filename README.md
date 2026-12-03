@@ -121,18 +121,18 @@ The local full stack is in `wildfly/compose.yaml`: WildFly, Consul, PostgreSQL, 
 
 The user interface includes a payroll scenario form, async status polling, CSV/PDF downloads and the mock document workflow. The calculation is explicitly a scenario model: the existing `salary` field has no currency or period metadata, so this version assumes monthly RUB and uses submitted growth/volatility assumptions. It is not a trained statistical forecast.
 
-CI in `.github/workflows/ci.yml` builds and tests each push and pull request; it has no server credentials and never deploys. To build, run the full local verification suite, and deploy to both Helios accounts with one command, configure SSH aliases `helios` and `helios2`, then run `./deploy.sh`. Server TLS keys, database passwords and `.orgdirectory.env` stay on the servers. See [the redesign and deployment guide](docs/lab3-redesign.md) for the architecture and server prerequisites.
+CI builds and tests each push and pull request. Run the local verification commands separately from deployment. With SSH aliases `helios` and `helios2` configured, `./deploy.sh` builds the release, deploys to both accounts, then runs the live OpenAPI smoke checks over SSH and checks both Consul catalogs. Server TLS keys, database passwords and `.orgdirectory.env` stay on the servers. See the [redesign and deployment guide](docs/lab3-redesign.md) for prerequisites.
 
-The Helios aliases `helios` and `helios2` are separate accounts on the same physical host, not separate machine-level fault domains. Each Spring process uses its account's existing PostgreSQL login and default schema, so its report queue/cache is independent. HAProxy keeps a client's report flow on one replica; both accounts use the same S3 endpoint and Consul agent. Local Compose uses RustFS; the current Helios deployment uses a user-local MinIO process.
+The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. WildFly and each Spring process use their PostgreSQL login's default schema. Each Spring replica has its own report queue and cache, and HAProxy uses source affinity to keep a client's report flow on one replica. Both accounts use the same MinIO endpoint and have independent Consul agents with the same service definitions and health checks. Local Compose uses RustFS.
 
 Useful commands:
 
 ```bash
-./gradlew test                         # unit + full Compose E2E; stack stops after tests
+./gradlew test                         # unit tests and base Compose E2E
 ./gradlew :e2e-tests:openapiExamples   # contract examples against the Compose stack
 ./gradlew :e2e-tests:heliosE2e         # isolated Helios topology and resource budget checks
 ./scripts/package-release.sh          # build an immutable tar.gz release
-./deploy.sh                           # verify, build and deploy to both Helios accounts
+./deploy.sh                           # build, deploy and run live checks
 ```
 
 Frontend development uses Bun 1.3+ and Java 17+:

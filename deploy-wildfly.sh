@@ -20,7 +20,6 @@ WILDFLY_HOME="${WILDFLY_HOME:-}"
 SOA_HTTPS_PORT="${SOA_HTTPS_PORT:-61813}"
 SOA_HTTP_PORT="${SOA_HTTP_PORT:-61810}"
 SOA_HTTPS_REDIRECT_PORT="${SOA_HTTPS_REDIRECT_PORT:-$SOA_HTTPS_PORT}"
-SCHEMA="${SCHEMA:-s389491}"
 PUBLIC_HOST="${PUBLIC_HOST:-helios.cs.ifmo.ru}"
 SOA_PUBLIC_HOST="${SOA_PUBLIC_HOST:-$PUBLIC_HOST}"
 if [[ -z "$ARTIFACT_DIR" ]]; then
@@ -85,7 +84,7 @@ echo "==> Installing user-local HAProxy if it is missing"
 ssh "$HOST" "cd '$REMOTE_DIR' && if [ ! -x \$HOME/.local/bin/haproxy ]; then bash install-haproxy.sh; else echo 'Reusing user-local HAProxy'; fi"
 
 echo "==> Installing and starting WildFly on $HOST"
-ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' '$REMOTE_DIR/run-orgdirectory-migrations.sh' && SOA_CONSUL_STATIC_CATALOG=true DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' SCHEMA='$SCHEMA' '$REMOTE_DIR/setup-wildfly.sh'"
+ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' '$REMOTE_DIR/run-orgdirectory-migrations.sh' && SOA_CONSUL_STATIC_CATALOG=true DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' '$REMOTE_DIR/setup-wildfly.sh'"
 
 echo "==> Deploying the second caller to $SECOND_HOST"
 "$ROOT/deploy-second-caller.sh"
