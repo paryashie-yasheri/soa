@@ -16,16 +16,16 @@ internal class ConsulEndpoints(
     service: String,
     private val json: ObjectMapper,
 ) : AutoCloseable {
-    private val lookup = service.takeIf { it.isNotBlank() && consulUrl.isNotBlank() }?.let {
-        URI(consulUrl.trimEnd('/') + "/v1/health/service")
-            .let { base -> URI(base.scheme, null, base.host, base.port, "${base.path}/$it", null, null) }
+    private val lookups = consulUrl.split(',').map(String::trim).filter { it.isNotEmpty() && service.isNotBlank() }.map {
+        URI(it.trimEnd('/') + "/v1/health/service")
+            .let { base -> URI(base.scheme, null, base.host, base.port, "${base.path}/$service", null, null) }
     }
     private val http by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build() }
     // null means no successful lookup yet. An empty list is a valid Consul result.
     @Volatile
     private var endpoints: List<URI>? = null
-    private val worker = lookup?.let { uri ->
-        Thread({ watch(uri) }, "consul-$service").apply { isDaemon = true }
+    private val worker = lookups.takeIf { it.isNotEmpty() }?.let {
+        Thread({ watch() }, "consul-$service").apply { isDaemon = true }
     }
 
     fun start() {
@@ -38,19 +38,22 @@ internal class ConsulEndpoints(
         worker?.interrupt()
     }
 
-    private fun watch(uri: URI) {
+    private fun watch() {
+        var agent = 0
         var index = 0L
         try {
             while (!Thread.currentThread().isInterrupted) {
                 val started = System.nanoTime()
                 val nextIndex = try {
-                    refresh(uri, index)
+                    refresh(lookups[agent], index)
                 } catch (_: IOException) {
                     null
                 }
 
                 if (nextIndex == null) {
                     // Preserve the last successful snapshot during an outage.
+                    agent = (agent + 1) % lookups.size
+                    if (lookups.size > 1) index = 0
                     Thread.sleep(1000)
                 } else {
                     index = if (nextIndex < index) 0 else nextIndex.coerceAtLeast(1)

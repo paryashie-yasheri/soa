@@ -60,7 +60,7 @@ OrgDirectory — исполняемое Spring Boot приложение. HAProx
 
 В локальном Compose-стенде прямой HTTPS API Organization Service доступен на `https://localhost:62811/`, вход HAProxy — на `https://localhost:62812/`, Spring реплики опубликованы на `http://localhost:61813/` и `http://localhost:61814/`, Consul UI — на `http://localhost:18500/ui/`, PostgreSQL — на `localhost:15432`. В Compose входят WildFly, Consul, PostgreSQL, две реплики Spring, HAProxy и RustFS.
 
-На Helios SSH aliases `helios` и `helios2` обозначают два пользовательских аккаунта на одной физической машине. Реплика 1 слушает `61816`, реплика 2 — `61817`; HAProxy и Consul доступны через loopback. Каждая реплика использует PostgreSQL-схему по умолчанию своего DB login, поэтому очередь, кэш и статусы документов раздельны. HAProxy закрепляет клиентский поток за репликой. Такое размещение разделяет пользовательские процессы, но не создаёт независимые физические узлы или общую очередь; обе реплики используют общий S3 endpoint и Consul agent.
+На Helios SSH aliases `helios` и `helios2` обозначают два пользовательских аккаунта на одной физической машине. Реплика 1 слушает `61816`, реплика 2 — `61817`; HAProxy и Consul доступны через loopback. Каждая реплика использует PostgreSQL-схему по умолчанию своего DB login, поэтому очередь, кэш и статусы документов раздельны. HAProxy закрепляет клиентский поток за репликой. Такое размещение разделяет пользовательские процессы, но не создаёт независимые физические узлы или общую очередь; обе реплики используют общий S3 endpoint и два независимых каталога Consul на разных аккаунтах. Каждый агент проверяет здоровье всех сервисов.
 
 = Разделение веб-слоя и EJB
 
@@ -72,11 +72,11 @@ OrgDirectory — исполняемое Spring Boot приложение. HAProx
 
 = Consul и поиск сервисов
 
-При развертывании Organization Service стартовый EJB-компонент регистрирует сервис `soa-organizations`, его адрес и HTTPS-порт в Consul. Для адреса и порта используются системные параметры WildFly `soa.consul.service.address` и `soa.consul.service.port`. При штатной остановке EJB удаляет запись. Spring запрашивает у Consul только passing экземпляры и использует найденный адрес для HTTPS-вызовов.
+При развертывании Organization Service стартовый EJB-компонент регистрирует сервис `soa-organizations`, его адрес и HTTPS-порт в Consul. Для адреса и порта используются системные параметры WildFly `soa.consul.service.address` и `soa.consul.service.port`. При штатной остановке EJB удаляет запись. На Helios оба агента загружают определения сервисов из общей конфигурации и сами проверяют их доступность. Spring запрашивает у Consul только passing экземпляры и использует найденный адрес для HTTPS-вызовов.
 
 Каждый Spring Boot экземпляр регистрируется как `soa-orgdirectory` с уникальным ID и проверкой `GET /health`. HAProxy получает адреса и порты через Consul DNS и обновляет backend slots без изменения публичных маршрутов. Именно HAProxy распределяет запросы, Consul ведёт каталог и сообщает здоровье узлов.
 
-При недоступности Consul запросы Spring к Organization Service могут использовать заданный `ORGANIZATION_SERVICE_URL`. Если Consul отвечает, но passing Organization Service не найден, каталог недоступен и запрос завершается ошибкой. Health endpoint Spring проверяет PostgreSQL и S3; при недоступности одной из этих зависимостей сервис отвечает `503`, а Consul исключает его из passing пула.
+При сбое агента на Helios Spring переключается на второй каталог и сохраняет последний успешный результат до следующего ответа. При недоступности Consul запросы Spring к Organization Service могут использовать заданный `ORGANIZATION_SERVICE_URL`. Если Consul отвечает, но passing Organization Service не найден, каталог недоступен и запрос завершается ошибкой. Health endpoint Spring проверяет PostgreSQL и S3; при недоступности одной из этих зависимостей сервис отвечает `503`, а Consul исключает его из passing пула.
 
 = Уменьшение числа сетевых запросов
 

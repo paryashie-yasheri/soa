@@ -3,6 +3,7 @@ import http.client
 import json
 import shutil
 import ssl
+import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -53,8 +54,8 @@ def eventually(description, check, timeout=45):
             time.sleep(1)
 
 
-def passing(service):
-    data, _ = request(CONSUL, f"/v1/health/service/{service}?passing=true")
+def passing(service, port=CONSUL):
+    data, _ = request(port, f"/v1/health/service/{service}?passing=true")
     return {entry["Service"]["ID"]: entry["Service"]["Port"] for entry in json.loads(data)}
 
 
@@ -67,8 +68,43 @@ def expect_no_passing(service):
     assert not passing(service), service
 
 
-def maintenance(service_id, enabled):
-    request(CONSUL, f"/v1/agent/service/maintenance/{service_id}?enable={str(enabled).lower()}", method="PUT")
+def maintenance(service_id, enabled, ports=(CONSUL, 61825)):
+    for port in ports:
+        request(port, f"/v1/agent/service/maintenance/{service_id}?enable={str(enabled).lower()}", method="PUT")
+
+
+def verify_consul_outage(failed, survivor):
+    print(f"Testing discovery with Consul :{failed} stopped and :{survivor} serving")
+    try:
+        request(failed, "/v1/status/leader")
+    except ConnectionRefusedError:
+        pass
+    else:
+        raise AssertionError(f"Consul :{failed} is still reachable")
+
+    def ready():
+        assert passing("soa-orgdirectory", survivor) == CALLERS
+        assert passing("soa-organizations", survivor) == {"soa-organizations": 61813}
+        assert passing("soa-minio", survivor) == {"soa-minio": 61823}
+        gateway("/_ready")  # Both caller slots require SRV records.
+        request(CALLERS["soa-orgdirectory-1"], "/health")  # Its MinIO fallback is unusable.
+        for port in CALLERS.values():
+            request(port, "/order/name/false")
+        gateway("/organizations")
+
+    eventually("fresh discovery through the surviving agent", ready, timeout=120)
+
+    # A fresh catalog change must reach both HTTP watchers. A cached/static
+    # Organization Service address would continue serving this route.
+    maintenance("soa-organizations", True, (survivor,))
+    try:
+        for port in CALLERS.values():
+            eventually(f"caller :{port} seeing an empty catalog", lambda: request(port, "/order/name/false", 503))
+    finally:
+        maintenance("soa-organizations", False, (survivor,))
+    eventually("rediscovery after a catalog change on the surviving agent", ready)
+    print(f"Consul :{failed} outage passed")
+
 
 
 def submit(key):
@@ -254,4 +290,7 @@ def verify():
 
 
 if __name__ == "__main__":
-    verify()
+    if len(sys.argv) == 1:
+        verify()
+    else:
+        verify_consul_outage(*map(int, sys.argv[1:]))

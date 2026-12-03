@@ -2,7 +2,7 @@ x-caller-env: &caller-env
   SERVER_ADDRESS: 127.0.0.1
   ORGANIZATION_SERVICE_URL: https://localhost:61811
   ORGANIZATION_INTERNAL_TOKEN: helios-e2e-internal-token
-  CONSUL_HTTP_ADDR: http://127.0.0.1:61818
+  CONSUL_HTTP_ADDR: http://127.0.0.1:61818,http://127.0.0.1:61825
   CONSUL_SERVICE_ADDRESS: 127.0.0.1
   ORGDIR_DB_URL: jdbc:postgresql://db:5432/studs
   ORGDIR_S3_ENDPOINT: http://127.0.0.1:61823
@@ -20,7 +20,7 @@ x-caller: &caller
     dockerfile: spring-orgdirectory-service/docker/Dockerfile
     args:
       JRE_VERSION: 21
-  network_mode: service:consul
+  network_mode: service:loopback
   volumes:
     - ../../run-orgdirectory-migrations.sh:/migration.sh:ro
   entrypoint: [bash, -ec]
@@ -43,21 +43,39 @@ x-caller: &caller
 services:
   # Helios accounts share a machine and its loopback. Keep that behavior
   # while letting Compose manage each process in a separate container.
-  consul:
+  loopback:
+    image: alpine:3.22
+    command: sleep infinity
+    mem_limit: 16m
+    networks:
+      default:
+        aliases: [app]
+
+  consul: &consul
+    network_mode: service:loopback
     image: hashicorp/consul:2.1.0
     mem_limit: 128m
     memswap_limit: 128m
     pids_limit: 64
     environment:
       GOMAXPROCS: 2
-    networks:
-      default:
-        aliases: [app]
     command: agent -dev -node=soa-lab3 -config-file=/etc/helios.hcl -bind=127.0.0.1 -client=127.0.0.1
     volumes:
       - ../../consul/helios.hcl:/etc/helios.hcl:ro
     healthcheck:
       test: [CMD, consul, members, -http-addr=http://127.0.0.1:61818]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  consul2:
+    <<: *consul
+    command: agent -dev -node=soa-lab3-secondary -config-file=/etc/helios.hcl -config-file=/etc/helios-secondary.hcl -bind=127.0.0.1 -client=127.0.0.1
+    volumes:
+      - ../../consul/helios.hcl:/etc/helios.hcl:ro
+      - ../../consul/helios-secondary.hcl:/etc/helios-secondary.hcl:ro
+    healthcheck:
+      test: [CMD, consul, members, -http-addr=http://127.0.0.1:61825]
       interval: 2s
       timeout: 2s
       retries: 20
@@ -86,15 +104,14 @@ services:
       args:
         SOA_HTTPS_PORT: 61813
         SOA_HTTPS_REDIRECT_PORT: 61815
-    network_mode: service:consul
-    volumes:
-      - ../../wildfly/register-minio.sh:/register-minio.sh:ro
+    network_mode: service:loopback
     command: ["/opt/jboss/wildfly/bin/standalone.sh", "-b", "127.0.0.1", "-Djboss.management.http.port=61812"]
     environment:
       JAVA_OPTS: -Xms64m -Xmx384m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m
       SOA_JDBC_URL: jdbc:postgresql://db:5432/studs
       SOA_DB_USER: s389491
       SOA_DB_PASSWORD: helios-e2e-primary
+      SOA_CONSUL_STATIC_CATALOG: "true"
       SOA_CONSUL_URL: http://127.0.0.1:61818
       SOA_CONSUL_SERVICE_ADDRESS: 127.0.0.1
       SOA_CONSUL_SERVICE_PORT: 61813
@@ -120,7 +137,7 @@ services:
     build:
       context: .
       dockerfile: Minio.Dockerfile
-    network_mode: service:consul
+    network_mode: service:loopback
     command: server /data --address 127.0.0.1:61823 --console-address 127.0.0.1:61824
     environment:
       GOMAXPROCS: 2
@@ -139,7 +156,6 @@ services:
       ORGDIR_S3_ENDPOINT: http://127.0.0.1:1
       SERVER_PORT: 61816
       CONSUL_SERVICE_ID: soa-orgdirectory-1
-      CONSUL_REGISTRATION_ENABLED: "true"
       ORGDIR_DB_USER: s389491
       ORGDIR_DB_PASSWORD: helios-e2e-primary
 
@@ -147,9 +163,9 @@ services:
     <<: *caller
     environment:
       <<: *caller-env
+      CONSUL_HTTP_ADDR: http://127.0.0.1:61825,http://127.0.0.1:61818
       SERVER_PORT: 61817
       CONSUL_SERVICE_ID: soa-orgdirectory-2
-      CONSUL_REGISTRATION_ENABLED: "true"
       ORGDIR_DB_USER: s408614
       ORGDIR_DB_PASSWORD: helios-e2e-secondary
 
@@ -159,7 +175,7 @@ services:
     mem_limit: 96m
     memswap_limit: 96m
     pids_limit: 96
-    network_mode: service:consul
+    network_mode: service:loopback
     environment:
       DIR: /tmp
       SOA_HTTPS_PORT: 61813
@@ -178,7 +194,7 @@ services:
 
   verify:
     image: python:3.12-alpine
-    network_mode: service:consul
+    network_mode: service:loopback
     volumes:
       - ./verify.py:/verify.py:ro
       - ../../tls/server.crt:/server.crt:ro

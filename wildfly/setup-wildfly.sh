@@ -33,6 +33,7 @@ fi
 SOA_KEYSTORE_PASSWORD="${SOA_KEYSTORE_PASSWORD:-changeit}"
 SOA_TRUSTSTORE_PASSWORD="${SOA_TRUSTSTORE_PASSWORD:-$SOA_KEYSTORE_PASSWORD}"
 SOA_EJB_POOL_SIZE="${SOA_EJB_POOL_SIZE:-20}"
+SOA_CONSUL_STATIC_CATALOG="${SOA_CONSUL_STATIC_CATALOG:-false}"
 SOA_CONSUL_URL="${SOA_CONSUL_URL:-http://127.0.0.1:61818}"
 SOA_CONSUL_SERVICE_ADDRESS="${SOA_CONSUL_SERVICE_ADDRESS:-127.0.0.1}"
 SOA_CONSUL_SERVICE_PORT="${SOA_CONSUL_SERVICE_PORT:-$SOA_HTTPS_PORT}"
@@ -41,6 +42,30 @@ SCHEMA="${SCHEMA:-s389491}"
 PGPASS_FILE="${PGPASS_FILE:-$HOME/.pgpass}"
 
 log() { printf '==> %s\n' "$*"; }
+
+if [[ "$SOA_CONSUL_STATIC_CATALOG" == true ]]; then
+  SOA_CONSUL_URL=http://127.0.0.1:61818
+  minio_address="$(
+    minio_env="${MINIO_ENV_FILE:-$DIR/.minio.env}"
+    if [[ -r "$minio_env" ]]; then source "$minio_env"; fi
+    printf '%s' "${MINIO_ADDRESS:-127.0.0.1:61823}"
+  )"
+  if [[ ! "$minio_address" =~ ^([a-zA-Z0-9.-]+):([1-9][0-9]{0,4})$ ]]; then
+    echo "Expected MINIO_ADDRESS to contain a hostname or IPv4 address and port" >&2
+    exit 1
+  fi
+  minio_host="${BASH_REMATCH[1]}"
+  minio_port="${BASH_REMATCH[2]}"
+  if [[ ! "$SOA_CONSUL_SERVICE_ADDRESS" =~ ^[a-zA-Z0-9.-]+$ ||
+        ! "$SOA_CONSUL_SERVICE_PORT" =~ ^[1-9][0-9]{0,4}$ ]]; then
+    echo "Expected a hostname or IPv4 address and a numeric WildFly service port" >&2
+    exit 1
+  fi
+  sed -e "/id = \"soa-organizations\"/,/^}/ { s/127\\.0\\.0\\.1/$SOA_CONSUL_SERVICE_ADDRESS/g; s/61813/$SOA_CONSUL_SERVICE_PORT/g; }" \
+      -e "/id = \"soa-minio\"/,/^}/ { s/127\\.0\\.0\\.1/$minio_host/g; s/61823/$minio_port/g; }" \
+      "$DIR/consul/helios-template.hcl" > "$DIR/consul/helios.hcl.tmp"
+  mv "$DIR/consul/helios.hcl.tmp" "$DIR/consul/helios.hcl"
+fi
 
 # An existing agent takes precedence. For the default loopback endpoint,
 # start a private lab agent when the host has the Consul binary installed.
@@ -154,6 +179,7 @@ export SOA_DB_USER SOA_DB_PASSWORD
 export SOA_JDBC_URL="${SOA_JDBC_URL:-jdbc:postgresql://$PG_HOST:$PG_PORT/$PG_DB?currentSchema=$SCHEMA}"
 export SOA_HTTP_PORT SOA_HTTPS_PORT SOA_HTTPS_REDIRECT_PORT SOA_PUBLIC_HOST SOA_KEYSTORE_PASSWORD SOA_TRUSTSTORE_PASSWORD
 export SOA_ORGANIZATION_URL="${SOA_ORGANIZATION_URL:-https://localhost:$SOA_HTTPS_PORT}"
+export SOA_CONSUL_STATIC_CATALOG
 export SOA_EJB_POOL_SIZE SOA_CONSUL_URL SOA_CONSUL_SERVICE_ADDRESS SOA_CONSUL_SERVICE_PORT
 
 if [[ -z "$SOA_INTERNAL_API_TOKEN" ]]; then

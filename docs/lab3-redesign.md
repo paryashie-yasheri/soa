@@ -12,19 +12,23 @@ flowchart LR
   Proxy -->|/organizations, /ui| WildFly[WildFly: JAX-RS WAR + EJB JAR]
   Proxy -->|/orgdirectory/*| Caller1[Spring Boot replica 1 :61816]
   Proxy -->|/orgdirectory/*| Caller2[Spring Boot replica 2 :61817]
-  Caller1 -->|Consul DNS and HTTPS| WildFly
-  Caller2 -->|Consul API and HTTPS| WildFly
+  Caller1 -->|HTTPS| WildFly
+  Caller2 -->|HTTPS| WildFly
   Caller1 -->|default schema s389491| PG[(PostgreSQL database studs)]
   Caller2 -->|default schema s408614| PG
   Caller1 --> SharedS3[(Private S3-compatible store)]
   Caller2 --> SharedS3
   WildFly -->|default schema s389491| PG
-  Caller1 -. register and health .-> Consul[Consul agent]
-  Caller2 -. register and health .-> Consul
-  WildFly -. register .-> Consul
+  Proxy -. DNS SRV .-> Consul[Two independent Consul agents]
+  Caller1 -. HTTP discovery .-> Consul
+  Caller2 -. HTTP discovery .-> Consul
+  Consul -. health checks .-> WildFly
+  Consul -. health checks .-> Caller1
+  Consul -. health checks .-> Caller2
+  Consul -. health checks .-> SharedS3
 ```
 
-`helios` and `helios2` are separate Unix accounts on one physical Helios machine. Each Spring JVM uses its account's default PostgreSQL schema (`s389491` or `s408614`), so report queues, caches and document statuses are separate. Both connect to the same PostgreSQL database, S3 bucket and Consul agent. HAProxy uses source-IP affinity so one client's report creation and polling reach the same replica. This simulates two service accounts, not shared-queue semantics or physical multi-node fault tolerance. A registered address of `127.0.0.1` is valid only on this host.
+`helios` and `helios2` are separate Unix accounts on one physical Helios machine. Each Spring JVM uses its account's default PostgreSQL schema (`s389491` or `s408614`), so report queues, caches and document statuses are separate. Both connect to the same PostgreSQL database, S3 bucket and two independently health-checked Consul catalogs. HAProxy uses source-IP affinity so one client's report creation and polling reach the same replica. Either Consul process can fail independently. Both processes share the same physical host and reboot schedule. A registered address of `127.0.0.1` is valid only on this host.
 
 The public Lab 2 URLs, methods, XML payloads and status codes remain intact. The UI is served from WildFly at `/ui/`; the gateway sends directory and report paths to Spring after removing `/orgdirectory`.
 

@@ -32,7 +32,7 @@ The Swagger helper `scripts/swagger_examples.cjs` opens “Try it out” in a br
 ```
 
 This suite starts a fresh Compose project on one private Docker network with no
-published ports. WildFly, both Spring replicas, HAProxy, Consul and MinIO share
+published ports. WildFly, both Spring replicas, HAProxy, both Consul agents and MinIO share
 a network namespace to reproduce Helios loopback. PostgreSQL provides two local
 account logins and default schemas. The stack uses the Helios gateway template,
 unified gateway launcher, and Spring migration script. The client trusts the
@@ -45,7 +45,10 @@ redirect and TLS passthrough, Consul discovery and replica exclusion/recovery,
 report affinity and schema isolation, and the MinIO download and document
 workflow. It also checks that both HAProxy listeners use WildFly's SRV record
 and its direct fallback, and that Spring uses the Consul HTTP API to discover
-MinIO before falling back to the configured endpoint. On failure it prints
+MinIO before falling back to the configured endpoint. Two outage cases stop
+one Consul agent at a time and restart HAProxy and both callers. Each case
+checks cold SRV and HTTP discovery and propagates a health change from the
+surviving catalog to both callers. On failure the suite prints
 service diagnostics before removing the isolated
 containers, network and volumes. CI runs it, and it can be run locally with the command above.
 

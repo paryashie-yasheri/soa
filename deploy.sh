@@ -65,4 +65,7 @@ HOST="$HOST" REMOTE_DIR="$REMOTE_DIR" PATH="$STAGING/venv/bin:$PATH" \
 echo "==> Checking Consul health on $HOST"
 HOST="$HOST" REMOTE_DIR="$REMOTE_DIR" \
   python3 "$ROOT/scripts/check-helios-consul.py" || verification_status=1
+echo "==> Checking Consul health on $SECOND_HOST"
+HOST="$SECOND_HOST" REMOTE_DIR="$SECOND_DIR" \
+  python3 "$ROOT/scripts/check-helios-consul.py" || verification_status=1
 exit "$verification_status"

@@ -66,13 +66,24 @@ for name in "${names[@]}"; do
   fi
 done
 
+if [[ "${HELIOS_STATIC_CATALOG:-false}" == true ]]; then
+  CONSUL_REGISTRATION_ENABLED=false
+  if [[ "$REPLICA_ONLY" == true ]]; then
+    CONSUL_HTTP_ADDR=http://127.0.0.1:61825,http://127.0.0.1:61818
+  else
+    CONSUL_HTTP_ADDR=http://127.0.0.1:61818,http://127.0.0.1:61825
+    # The previously deployed applications may deregister on shutdown.
+    curl -fsS --max-time 10 -X PUT http://127.0.0.1:61818/v1/agent/reload
+  fi
+fi
+
 first_port=61816
 instances=(1 2)
 if [[ "$SECOND_REPLICA_EXTERNAL" == true ]]; then instances=(1); fi
 if [[ "$REPLICA_ONLY" == true ]]; then first_port=61816; instances=(2); fi
 for instance in "${instances[@]}"; do
   port=$((first_port + instance - 1))
-  CONSUL_REGISTRATION_ENABLED=true CONSUL_SERVICE_ID="soa-orgdirectory-$instance" \
+  CONSUL_REGISTRATION_ENABLED="${CONSUL_REGISTRATION_ENABLED:-true}" CONSUL_SERVICE_ID="soa-orgdirectory-$instance" \
     CONSUL_SERVICE_ADDRESS="$CONSUL_SERVICE_ADDRESS" SERVER_ADDRESS=127.0.0.1 SERVER_PORT="$port" CONSUL_HTTP_ADDR="$CONSUL_HTTP_ADDR" \
     SERVER_TOMCAT_ACCESSLOG_ENABLED=true \
     SERVER_TOMCAT_ACCESSLOG_DIRECTORY="$DIR/logs" \

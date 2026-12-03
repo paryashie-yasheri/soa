@@ -17,7 +17,7 @@ ARTIFACT_DIR="${ARTIFACT_DIR:-}"
 export HOST REMOTE_DIR SECOND_HOST SECOND_DIR
 WILDFLY_VERSION="${WILDFLY_VERSION:-35.0.1.Final}"
 WILDFLY_HOME="${WILDFLY_HOME:-}"
-SOA_HTTPS_PORT="${SOA_HTTPS_PORT:-61811}"
+SOA_HTTPS_PORT="${SOA_HTTPS_PORT:-61813}"
 SOA_HTTP_PORT="${SOA_HTTP_PORT:-61810}"
 SOA_HTTPS_REDIRECT_PORT="${SOA_HTTPS_REDIRECT_PORT:-$SOA_HTTPS_PORT}"
 SCHEMA="${SCHEMA:-s389491}"
@@ -52,6 +52,12 @@ ssh "$HOST" "test -x \$HOME/.local/soa-lab3/bin/minio && test -r '$REMOTE_DIR/.m
   exit 1
 }
 
+echo "==> Checking Consul provisioning on $SECOND_HOST"
+ssh "$SECOND_HOST" 'test -x "$HOME/.local/bin/consul"' || {
+  echo "Provision Consul on $SECOND_HOST with ./send-consul.sh $SECOND_HOST before deploying." >&2
+  exit 1
+}
+
 echo "==> Preparing $HOST:$REMOTE_DIR"
 ssh "$HOST" "command -v rsync >/dev/null && umask 077 && mkdir -p '$REMOTE_DIR/deployments' '$REMOTE_DIR/tls' '$REMOTE_DIR/logs' '$REMOTE_DIR/modules/org/postgresql/main' '$REMOTE_DIR/swagger' '$REMOTE_DIR/openapi' '$REMOTE_DIR/haproxy' '$REMOTE_DIR/consul'"
 
@@ -60,10 +66,10 @@ rsync --progress -t --checksum -- "$EAR" "$HOST:$REMOTE_DIR/deployments/organiza
 rsync --progress -t --checksum -- "$SPRING_JAR" "$HOST:$REMOTE_DIR/spring-orgdirectory-service.jar"
 rsync --progress -t --checksum -- "$UI_WAR" "$HOST:$REMOTE_DIR/deployments/ui.war"
 rsync --progress -t --checksum -- "$ARTIFACT_DIR/postgresql-module/module.xml" "$POSTGRES_DRIVER_JAR" "$HOST:$REMOTE_DIR/modules/org/postgresql/main/"
-rsync --progress -t --checksum -- "$ROOT/wildfly/configure-wildfly.sh" "$ROOT/wildfly/setup-wildfly.sh" "$ROOT/wildfly/setup-proxy.sh" "$ROOT/wildfly/install-haproxy.sh" "$ROOT/wildfly/.env.example" "$ROOT/wildfly/.orgdirectory.env.example" "$ROOT/wildfly/start-minio.sh" "$ROOT/wildfly/register-minio.sh" "$HOST:$REMOTE_DIR/"
+rsync --progress -t --checksum -- "$ROOT/wildfly/configure-wildfly.sh" "$ROOT/wildfly/setup-wildfly.sh" "$ROOT/wildfly/setup-proxy.sh" "$ROOT/wildfly/install-haproxy.sh" "$ROOT/wildfly/.env.example" "$ROOT/wildfly/.orgdirectory.env.example" "$ROOT/wildfly/start-minio.sh" "$HOST:$REMOTE_DIR/"
 
 rsync --progress -t --checksum -- "$ROOT/swagger/build.sh" "$HOST:$REMOTE_DIR/swagger/"
-rsync --progress -t --checksum -- "$ROOT/consul/helios.hcl" "$HOST:$REMOTE_DIR/consul/helios.hcl"
+rsync --progress -t --checksum -- "$ROOT/consul/helios.hcl" "$HOST:$REMOTE_DIR/consul/helios-template.hcl"
 rsync --progress -t --checksum -- "$ROOT/haproxy/helios.cfg" "$HOST:$REMOTE_DIR/haproxy/helios.cfg"
 rsync --progress -t --checksum -- "$ROOT/run-lab3-caller.sh" "$HOST:$REMOTE_DIR/run-lab3-caller.sh"
 rsync --progress -t --checksum -- "$ROOT/run-orgdirectory-migrations.sh" "$HOST:$REMOTE_DIR/run-orgdirectory-migrations.sh"
@@ -79,14 +85,11 @@ echo "==> Installing user-local HAProxy if it is missing"
 ssh "$HOST" "cd '$REMOTE_DIR' && if [ ! -x \$HOME/.local/bin/haproxy ]; then bash install-haproxy.sh; else echo 'Reusing user-local HAProxy'; fi"
 
 echo "==> Installing and starting WildFly on $HOST"
-ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' '$REMOTE_DIR/run-orgdirectory-migrations.sh' && DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' SCHEMA='$SCHEMA' '$REMOTE_DIR/setup-wildfly.sh'"
-
-echo "==> Registering MinIO in Consul"
-ssh "$HOST" "DIR='$REMOTE_DIR' bash '$REMOTE_DIR/register-minio.sh'"
+ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' '$REMOTE_DIR/run-orgdirectory-migrations.sh' && SOA_CONSUL_STATIC_CATALOG=true DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' SCHEMA='$SCHEMA' '$REMOTE_DIR/setup-wildfly.sh'"
 
 echo "==> Deploying the second caller to $SECOND_HOST"
 "$ROOT/deploy-second-caller.sh"
 echo "==> Starting the primary caller and unified HAProxy gateway"
-ssh "$HOST" "cd '$REMOTE_DIR' && SOA_HTTPS_PORT='$SOA_HTTPS_PORT' bash run-lab3-caller.sh"
+ssh "$HOST" "cd '$REMOTE_DIR' && HELIOS_STATIC_CATALOG=true SOA_HTTPS_PORT='$SOA_HTTPS_PORT' bash run-lab3-caller.sh"
 
 echo "Lab 3 gateway: https://$PUBLIC_HOST:61815/ui/"
