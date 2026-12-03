@@ -58,7 +58,7 @@ jobs:
           docker pull haproxy:3.1-alpine
 
       - name: Build, tests and OpenAPI examples
-        run: ./gradlew build :e2e-tests:openapiExamples
+        run: ./gradlew build :e2e-tests:openapiExamples :e2e-tests:heliosE2e
 
       - name: Upload test reports
         if: always()

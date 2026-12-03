@@ -1,0 +1,194 @@
+x-caller-env: &caller-env
+  SERVER_ADDRESS: 127.0.0.1
+  ORGANIZATION_SERVICE_URL: https://localhost:61811
+  ORGANIZATION_INTERNAL_TOKEN: helios-e2e-internal-token
+  CONSUL_HTTP_ADDR: http://127.0.0.1:61818
+  CONSUL_SERVICE_ADDRESS: 127.0.0.1
+  ORGDIR_DB_URL: jdbc:postgresql://db:5432/studs
+  ORGDIR_S3_ENDPOINT: http://127.0.0.1:61823
+  ORGDIR_S3_ACCESS_KEY: helios-e2e-storage
+  ORGDIR_S3_SECRET_KEY: helios-e2e-storage-password
+  ORGDIR_S3_BUCKET: soa-reports
+
+x-caller: &caller
+  mem_limit: 448m
+  memswap_limit: 448m
+  pids_limit: 128
+  build:
+    context: ../..
+    dockerfile: spring-orgdirectory-service/docker/Dockerfile
+    args:
+      JRE_VERSION: 21
+  network_mode: service:consul
+  volumes:
+    - ../../run-orgdirectory-migrations.sh:/migration.sh:ro
+  entrypoint: [bash, -ec]
+  command:
+    - |
+      export ORGDIR_CONFIG_FILE="$$(mktemp)" JAR=/app/app.jar
+      bash /migration.sh
+      exec java -Xms32m -Xmx256m -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=48m \
+      -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -jar /app/app.jar
+  depends_on:
+    db:
+      condition: service_healthy
+    consul:
+      condition: service_healthy
+    wildfly:
+      condition: service_healthy
+    minio:
+      condition: service_started
+
+services:
+  # Helios accounts share a machine and its loopback. Keep that behavior
+  # while letting Compose manage each process in a separate container.
+  consul:
+    image: hashicorp/consul:2.1.0
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 64
+    environment:
+      GOMAXPROCS: 2
+    networks:
+      default:
+        aliases: [app]
+    command: agent -dev -node=soa-lab3 -config-file=/etc/helios.hcl -bind=127.0.0.1 -client=127.0.0.1
+    volumes:
+      - ./consul.hcl:/etc/helios.hcl:ro
+    healthcheck:
+      test: [CMD, consul, members, -http-addr=http://127.0.0.1:61818]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: studs
+      POSTGRES_PASSWORD: helios-e2e-bootstrap
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "PGPASSWORD=helios-e2e-secondary psql -h 127.0.0.1 -U s408614 -d studs -tAc 'SELECT current_schema()' | grep -qx s408614"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  wildfly:
+    mem_limit: 640m
+    memswap_limit: 640m
+    pids_limit: 160
+    build:
+      context: ../..
+      dockerfile: wildfly/Dockerfile
+      target: helios
+      args:
+        SOA_HTTPS_PORT: 61813
+        SOA_HTTPS_REDIRECT_PORT: 61815
+    network_mode: service:consul
+    command: ["/opt/jboss/wildfly/bin/standalone.sh", "-b", "127.0.0.1", "-Djboss.management.http.port=61812"]
+    environment:
+      JAVA_OPTS: -Xms64m -Xmx384m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m
+      SOA_JDBC_URL: jdbc:postgresql://db:5432/studs
+      SOA_DB_USER: s389491
+      SOA_DB_PASSWORD: helios-e2e-primary
+      SOA_CONSUL_URL: http://127.0.0.1:61818
+      SOA_CONSUL_SERVICE_ADDRESS: 127.0.0.1
+      SOA_CONSUL_SERVICE_PORT: 61813
+      SOA_INTERNAL_API_TOKEN: helios-e2e-internal-token
+    depends_on:
+      consul:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fkSs, --max-time, "5", "https://localhost:61813/organizations"]
+      interval: 3s
+      timeout: 6s
+      retries: 60
+      start_period: 20s
+
+  minio:
+    mem_limit: 384m
+    memswap_limit: 384m
+    pids_limit: 64
+    volumes:
+      - minio-data:/data
+    build:
+      context: .
+      dockerfile: Minio.Dockerfile
+    network_mode: service:consul
+    command: server /data --address 127.0.0.1:61823 --console-address 127.0.0.1:61824
+    environment:
+      GOMAXPROCS: 2
+      MINIO_ROOT_USER: helios-e2e-storage
+      MINIO_ROOT_PASSWORD: helios-e2e-storage-password
+
+  caller1:
+    <<: *caller
+    environment:
+      <<: *caller-env
+      SERVER_PORT: 61816
+      CONSUL_SERVICE_ID: soa-orgdirectory-1
+      CONSUL_REGISTRATION_ENABLED: "true"
+      ORGDIR_DB_USER: s389491
+      ORGDIR_DB_PASSWORD: helios-e2e-primary
+
+  caller2:
+    <<: *caller
+    environment:
+      <<: *caller-env
+      SERVER_PORT: 61817
+      CONSUL_SERVICE_ID: soa-orgdirectory-2
+      CONSUL_REGISTRATION_ENABLED: "true"
+      ORGDIR_DB_USER: s408614
+      ORGDIR_DB_PASSWORD: helios-e2e-secondary
+
+  gateway:
+    image: haproxy:3.4.7
+    user: "${HELIOS_TEST_UID:-0}:${HELIOS_TEST_GID:-0}"
+    mem_limit: 96m
+    memswap_limit: 96m
+    pids_limit: 96
+    network_mode: service:consul
+    environment:
+      DIR: /tmp
+      SOA_HTTPS_PORT: 61813
+      SOA_PROXY_PORT: 61811
+    volumes:
+      - ../../haproxy/helios.cfg:/tmp/haproxy/helios.cfg:ro
+      - ../../wildfly/setup-proxy.sh:/setup-proxy.sh:ro
+      - ../../tls/haproxy.pem:/tmp/tls/haproxy.pem:ro
+    entrypoint: [bash, /setup-proxy.sh, foreground]
+    command: []
+    depends_on:
+      consul:
+        condition: service_healthy
+      wildfly:
+        condition: service_healthy
+
+  verify:
+    image: python:3.12-alpine
+    network_mode: service:consul
+    volumes:
+      - ./verify.py:/verify.py:ro
+      - ../../tls/server.crt:/server.crt:ro
+      - ../../build/libs:/release/wildfly:ro
+      - ../../spring-orgdirectory-service/build/libs:/release/caller:ro
+      - ../../wildfly/postgresql-module:/release/driver:ro
+      - minio-data:/s3-data:ro
+    tmpfs:
+      - /primary-quota:size=${HELIOS_PRIMARY_FREE_MIB:-88}m
+      - /secondary-quota:size=${HELIOS_SECONDARY_FREE_MIB:-741}m
+    command: python -u /verify.py
+    depends_on:
+      - gateway
+      - caller1
+      - caller2
+
+volumes:
+  minio-data:
+
+networks:
+  default:
+    internal: true

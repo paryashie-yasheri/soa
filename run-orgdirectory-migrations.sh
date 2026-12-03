@@ -19,7 +19,10 @@ for name in ORGDIR_DB_URL ORGDIR_DB_USER ORGDIR_DB_PASSWORD; do
   [[ "${!name}" != replace-with-* ]] || { echo "Replace the placeholder value for $name in $CONFIG_FILE" >&2; exit 1; }
 done
 
-java -jar "$JAR" \
+# Helios exposes host memory to Java even when the account cannot reserve it.
+"${JAVA_BIN:-java}" -Xms32m "-Xmx${SOA_CALLER_MAX_HEAP:-256m}" \
+  -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=48m \
+  -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -jar "$JAR" \
   --spring.main.web-application-type=none \
   --spring.main.banner-mode=off \
   --reports.worker.enabled=false \

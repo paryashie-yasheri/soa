@@ -1,74 +1,73 @@
 #!/usr/bin/env bash
-# A user-owned HAProxy listener accepts HTTP and TLS on the same public port.
+# Render and start the unified Lab 3 gateway and optional legacy listener.
 set -euo pipefail
 umask 077
 
 DIR="${DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-if [[ -f "$DIR/.env" ]]; then
-  set -a
-  source "$DIR/.env"
-  set +a
+GATEWAY_PORT="${SOA_GATEWAY_PORT:-61815}"
+WILDFLY_PORT="${SOA_HTTPS_PORT:-61811}"
+LEGACY_PORT="${SOA_PROXY_PORT:-}"
+REDIRECT_PORT="${SOA_PROXY_REDIRECT_PORT:-61814}"
+HAPROXY_BIN="${HAPROXY_BIN:-haproxy}"
+if [[ "$HAPROXY_BIN" == haproxy && -x "$HOME/.local/bin/haproxy" ]]; then
+  HAPROXY_BIN="$HOME/.local/bin/haproxy"
 fi
-SOA_PROXY_PORT="${SOA_PROXY_PORT:?Set SOA_PROXY_PORT to enable the shared listener}"
-SOA_PROXY_REDIRECT_PORT="${SOA_PROXY_REDIRECT_PORT:-61814}"
-SOA_HTTPS_PORT="${SOA_HTTPS_PORT:-61813}"
-SOA_GATEWAY_PORT="${SOA_GATEWAY_PORT:-61815}"
-HAPROXY_BIN="${HAPROXY_BIN:-$HOME/.local/bin/haproxy}"
-for port in "$SOA_PROXY_PORT" "$SOA_PROXY_REDIRECT_PORT" "$SOA_HTTPS_PORT" "$SOA_GATEWAY_PORT"; do
-  [[ "$port" =~ ^[0-9]+$ ]] && ((port > 1024 && port < 65536)) || {
-    echo "Invalid proxy/backend port: $port" >&2; exit 1;
-  }
-done
-[[ "$SOA_PROXY_PORT" != "$SOA_HTTPS_PORT" && "$SOA_PROXY_PORT" != "$SOA_PROXY_REDIRECT_PORT" && "$SOA_HTTPS_PORT" != "$SOA_PROXY_REDIRECT_PORT" ]] || {
-  echo 'Proxy and backend ports must be distinct' >&2; exit 1;
-}
-[[ -x "$HAPROXY_BIN" ]] || { echo "HAProxy is missing: $HAPROXY_BIN" >&2; exit 1; }
 
-mkdir -p "$DIR/logs"
-config="$DIR/haproxy.cfg"
-cat > "$config" <<CFG
-global
-    maxconn 256
-    nbthread 1
-
-defaults
-    mode tcp
-    timeout connect 5s
-    timeout client 60s
-    timeout server 60s
-
-frontend shared_port
-    bind 0.0.0.0:${SOA_PROXY_PORT}
-    tcp-request inspect-delay 5s
-    tcp-request content accept if { req.ssl_hello_type 1 }
-    tcp-request content accept if HTTP
-    tcp-request content reject if WAIT_END
-    use_backend wildfly_tls if { req.ssl_hello_type 1 }
-    default_backend http_redirect
-
-backend wildfly_tls
-    server wildfly 127.0.0.1:${SOA_HTTPS_PORT}
-
-backend http_redirect
-    server redirect 127.0.0.1:${SOA_PROXY_REDIRECT_PORT}
-
-frontend redirect_handler
-    bind 127.0.0.1:${SOA_PROXY_REDIRECT_PORT}
-    mode http
-    # Preserve the requested hostname, path and query while selecting the gateway.
-    http-request redirect location https://%[req.hdr(host),field(1,:)]:${SOA_GATEWAY_PORT}%[url] code 308
-CFG
-
-"$HAPROXY_BIN" -c -f "$config"
-[[ "${1:-start}" != check ]] || exit 0
-old_pid=""
-if [[ -f "$DIR/haproxy.pid" ]]; then
-  read -r old_pid < "$DIR/haproxy.pid"
-  if [[ ! "$old_pid" =~ ^[0-9]+$ ]] || [[ "$(ps -p "$old_pid" -o comm= 2>/dev/null || true)" != *haproxy ]]; then
-    old_pid=""
+ports=("$GATEWAY_PORT" "$WILDFLY_PORT")
+if [[ -n "$LEGACY_PORT" ]]; then ports+=("$LEGACY_PORT" "$REDIRECT_PORT"); fi
+seen=" "
+for port in "${ports[@]}"; do
+  if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port <= 1024 || port >= 65536)); then
+    echo "Invalid HAProxy or WildFly port: $port" >&2
+    exit 1
   fi
+  if [[ "$seen" == *" $port "* ]]; then
+    echo "HAProxy and WildFly ports must be distinct: $port" >&2
+    exit 1
+  fi
+  seen+="$port "
+done
+command -v "$HAPROXY_BIN" >/dev/null || { echo "HAProxy is required" >&2; exit 1; }
+
+mkdir -p "$DIR/run" "$DIR/logs"
+config="$DIR/run/haproxy.cfg"
+candidate="$(mktemp "$DIR/run/haproxy.XXXXXX")"
+trap 'rm -f -- "$candidate"' EXIT
+sed_args=(
+  -e "s|@@DIR@@|$DIR|g"
+  -e "s|@@GATEWAY_PORT@@|$GATEWAY_PORT|g"
+  -e "s|@@WILDFLY_PORT@@|$WILDFLY_PORT|g"
+  -e "s|@@LEGACY_PORT@@|$LEGACY_PORT|g"
+  -e "s|@@REDIRECT_PORT@@|$REDIRECT_PORT|g"
+)
+if [[ -z "$LEGACY_PORT" ]]; then
+  sed_args+=(-e '/^# BEGIN LEGACY LISTENER$/,/^# END LEGACY LISTENER$/d')
 fi
-args=(-D -f "$config" -p "$DIR/haproxy.pid")
-[[ -z "$old_pid" ]] || args+=(-sf "$old_pid")
+sed "${sed_args[@]}" "$DIR/haproxy/helios.cfg" > "$candidate"
+"$HAPROXY_BIN" -c -f "$candidate"
+case "${1:-start}" in
+  check) exit 0 ;;
+  foreground|start) mv -- "$candidate" "$config" ;;
+  *) echo "Usage: $0 [start|check|foreground]" >&2; exit 2 ;;
+esac
+if [[ "${1:-start}" == foreground ]]; then
+  exec "$HAPROXY_BIN" -db -f "$config"
+fi
+
+# Gracefully replace the previous gateway and, on the first upgrade, the
+# standalone legacy proxy. Ignore stale PID files and unrelated processes.
+old_pids=()
+for pid_file in "$DIR/run/haproxy.pid" "$DIR/haproxy.pid"; do
+  [[ -s "$pid_file" ]] || continue
+  read -r pid < "$pid_file"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+  args="$(ps -ww -p "$pid" -o args= 2>/dev/null || true)"
+  if [[ "$args" == *"haproxy "* && ( "$args" == *" -f $config"* || "$args" == *" -f $DIR/haproxy.cfg"* ) ]]; then
+    old_pids+=("$pid")
+  fi
+done
+args=(-D -f "$config" -p "$DIR/run/haproxy.pid")
+if (("${#old_pids[@]}")); then args+=(-sf "${old_pids[@]}"); fi
 "$HAPROXY_BIN" "${args[@]}" >> "$DIR/logs/haproxy.log" 2>&1
-echo "HAProxy serves HTTP redirects and TLS on port $SOA_PROXY_PORT"
+rm -f -- "$DIR/haproxy.pid"
+echo "HAProxy serves HTTPS on port $GATEWAY_PORT"

@@ -130,6 +130,7 @@ Useful commands:
 ```bash
 ./gradlew test                         # unit + full Compose E2E; stack stops after tests
 ./gradlew :e2e-tests:openapiExamples   # contract examples against the Compose stack
+./gradlew :e2e-tests:heliosE2e         # isolated Helios topology and resource budget checks
 ./scripts/package-release.sh          # build an immutable tar.gz release
 ./deploy.sh                           # verify, build and deploy to both Helios accounts
 ```

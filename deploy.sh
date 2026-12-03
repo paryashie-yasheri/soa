@@ -47,7 +47,7 @@ python3 -m venv "$STAGING/venv"
 
 echo "==> Building and running the full verification suite"
 PATH="$STAGING/venv/bin:$PATH" \
-  "$ROOT/gradlew" -p "$ROOT" --no-daemon build :e2e-tests:openapiExamples lab3Bundle copyPostgresDriver
+  "$ROOT/gradlew" -p "$ROOT" --no-daemon build :e2e-tests:openapiExamples :e2e-tests:heliosE2e lab3Bundle copyPostgresDriver
 
 ARTIFACT_DIR="$STAGING/release"
 mkdir -p "$ARTIFACT_DIR/postgresql-module"

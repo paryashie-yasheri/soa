@@ -1,0 +1,225 @@
+"""Exercise the Helios gateway, discovery, schemas, and report workflow."""
+import http.client
+import json
+import shutil
+import ssl
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+GATEWAY = 61815
+CONSUL = 61818
+CALLERS = {"soa-orgdirectory-1": 61816, "soa-orgdirectory-2": 61817}
+TLS = ssl.create_default_context(cafile="/server.crt")
+REPORTS = "/orgdirectory/reports"
+SCENARIO = (
+    "<payrollForecastRequest><months>36</months><simulations>50000</simulations>"
+    "<annualGrowthPercent>5</annualGrowthPercent><annualVolatilityPercent>15</annualVolatilityPercent>"
+    "<seed>67332</seed></payrollForecastRequest>"
+)
+
+
+def request(port, path, status=200, *, method="GET", body=None, headers=None, tls=False, host="localhost"):
+    if tls:
+        conn = http.client.HTTPSConnection(host, port, context=TLS, timeout=5)
+    else:
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+    request_headers = dict(headers or {})
+    if body is not None:
+        request_headers["Content-Type"] = "application/xml"
+    try:
+        conn.request(method, path, body=body, headers=request_headers)
+        response = conn.getresponse()
+        data = response.read()
+        if response.status != status:
+            raise AssertionError(f"{method} :{port}{path}: expected {status}, got {response.status}: {data[:500]!r}")
+        return data, response.headers
+    finally:
+        conn.close()
+
+
+def gateway(path, status=200, **kwargs):
+    return request(GATEWAY, path, status, tls=True, host="app", **kwargs)
+
+
+def eventually(description, check, timeout=45):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return check()
+        except (AssertionError, OSError, http.client.HTTPException) as error:
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Timed out waiting for {description}") from error
+            time.sleep(1)
+
+
+def passing(service):
+    data, _ = request(CONSUL, f"/v1/health/service/{service}?passing=true")
+    return {entry["Service"]["ID"]: entry["Service"]["Port"] for entry in json.loads(data)}
+
+
+def expect_callers(expected):
+    actual = passing("soa-orgdirectory")
+    assert actual == expected, actual
+
+
+def maintenance(service_id, enabled):
+    request(CONSUL, f"/v1/agent/service/maintenance/{service_id}?enable={str(enabled).lower()}", method="PUT")
+
+
+def submit(key):
+    data, headers = gateway(f"{REPORTS}/payroll-forecast", 202, method="POST", body=SCENARIO,
+                            headers={"Idempotency-Key": key})
+    report = ET.fromstring(data)
+    path = f"{REPORTS}/{report.findtext('id')}"
+    assert headers["Location"] == path, headers
+    return path
+
+
+def await_report(path):
+    def completed():
+        state = ET.fromstring(gateway(path)[0]).findtext("state")
+        if state == "FAILED":
+            raise RuntimeError(f"Worker failed for {path}")
+        assert state == "COMPLETED", state
+
+    eventually(f"completion of {path}", completed)
+
+
+def stage_release():
+    release = Path("/release")
+    caller = release / "caller" / "spring-orgdirectory-service-1.0.0.jar"
+    primary = Path("/primary-quota")
+    secondary = Path("/secondary-quota")
+
+    # Count each new upload at full size and count WildFly's second copy
+    # of each deployment. Existing files are already in the ZFS baseline.
+    for artifact in ("organization-service.ear", "ui.war"):
+        for package in ("upload", "wildfly"):
+            target = primary / package
+            target.mkdir(exist_ok=True)
+            shutil.copyfile(release / "wildfly" / artifact, target / artifact)
+    for artifact in (release / "driver").iterdir():
+        if artifact.is_file():
+            shutil.copyfile(artifact, primary / artifact.name)
+    for account in (primary, secondary):
+        shutil.copyfile(caller, account / caller.name)
+    return primary, secondary
+
+
+def check_disk_headroom(primary, secondary):
+    minio_bytes = sum(path.stat().st_blocks * 512 for path in Path("/s3-data").rglob("*"))
+    log_reserve = 8 * 1024 * 1024
+    for account, runtime_bytes in ((primary, minio_bytes), (secondary, 0)):
+        free = shutil.disk_usage(account).free
+        assert free >= runtime_bytes + log_reserve, (
+            f"{account}: {free:,} bytes after release staging, "
+            f"{runtime_bytes + log_reserve:,} needed for test S3 data and log reserve"
+        )
+        print(f"{account}: {(free - runtime_bytes) / (1024 * 1024):.1f} MiB free after release and test data")
+
+
+def verify():
+    budgets = stage_release()
+    print("Waiting for both callers and the Organization Service in Consul")
+    eventually("both passing callers", lambda: expect_callers(CALLERS), timeout=180)
+    assert list(passing("soa-organizations").values()) == [61813]
+
+    print("Checking HTTPS routing, the legacy redirect and XML APIs")
+    _, headers = request(61811, "/ui/?demo=1", 308, host="app")
+    assert headers["Location"] == f"https://app:{GATEWAY}/ui/?demo=1", headers
+    assert b"<html" in gateway("/ui/")[0].lower()
+    gateway("/ui/docs/")
+    for spec in ("organization", "orgdirectory"):
+        assert b"openapi:" in gateway(f"/ui/openapi/{spec}-service.yaml")[0]
+    gateway("/openapi/organizations?format=JSON")
+    gateway("/health")
+    request(61811, "/organizations", tls=True, host="app")
+    organization = (
+        "<organization><name>Helios E2E</name><coordinates><x>1.5</x><y>2</y></coordinates>"
+        "<annualTurnover>100</annualTurnover><type>COMMERCIAL</type>"
+        "<postalAddress><street>Main street</street></postalAddress></organization>"
+    )
+    gateway("/organizations")
+    data, _ = gateway("/organizations", 201, method="POST", body=organization)
+    org = f"/organizations/{ET.fromstring(data).attrib['id']}"
+    gateway(org)
+    gateway(org, method="PUT", body=organization.replace("100", "110"))
+    for path in ("grouped-by-name", "annual-turnover/less-than/200", "annual-turnover/unique"):
+        gateway(f"/organizations/stats/{path}")
+    employee_data, _ = gateway(f"{org}/employees", 201, method="POST", body=(
+        "<employee><name>Ada</name><position>Engineer</position><salary>5000</salary></employee>"
+    ))
+    employee_id = ET.fromstring(employee_data).attrib["id"]
+    gateway(f"{org}/employees")
+    for path in ("employee-counts?minimum=1&maximum=1", "payroll-snapshot"):
+        url = f"/organizations/internal/lab3/{path}"
+        gateway(url, 401)
+        gateway(url, headers={"X-Internal-Token": "helios-e2e-internal-token"})
+    eventually("gateway discovery", lambda: gateway("/orgdirectory/order/name/false"))
+    gateway("/orgdirectory/health")
+    assert b"Helios E2E" in gateway("/orgdirectory/filter/employees/1/1")[0]
+
+    print("Submitting, polling, downloading and approving a report through the gateway")
+    report = submit("helios-affinity")
+    assert submit("helios-affinity") == report
+
+    await_report(report)
+    assert gateway(f"{report}/file?format=csv")[0].startswith(b"record_type,source_revision,")
+    assert gateway(f"{report}/file?format=pdf")[0].startswith(b"%PDF-")
+    request(61823, f"/soa-reports/reports/{report.rsplit('/', 1)[-1]}/report.pdf", 403)
+    document = ET.fromstring(gateway(f"{report}/documents", method="POST")[0])
+    assert document.findtext("state") == "SUBMITTED"
+    document_path = f"{REPORTS}/documents/{document.findtext('id')}"
+    assert ET.fromstring(gateway(document_path)[0]).findtext("state") == "SUBMITTED"
+    decision = f"{document_path}/decision"
+    approved = ET.fromstring(gateway(decision, method="POST", body="<decision>APPROVED</decision>")[0])
+    assert approved.findtext("state") == "APPROVED"
+    gateway(decision, 409, method="POST", body="<decision>REJECTED</decision>")
+
+    print("Checking schema isolation and Consul-driven failover and recovery")
+    direct_path = report.removeprefix("/orgdirectory")
+    owners = []
+    for service_id, port in CALLERS.items():
+        try:
+            request(port, direct_path, 404)
+        except AssertionError:
+            request(port, direct_path)
+            owners.append(service_id)
+    assert len(owners) == 1, owners
+    owner = owners[0]
+    other = {service_id: port for service_id, port in CALLERS.items() if service_id != owner}
+
+    maintenance(owner, True)
+    try:
+        eventually("the remaining passing caller", lambda: expect_callers(other))
+        eventually("HAProxy routing to the other schema", lambda: gateway(report, 404))
+        other_report = submit("helios-affinity")
+        assert other_report != report, "The same idempotency key must be isolated by account"
+        await_report(other_report)
+        assert gateway(f"{other_report}/file?format=pdf")[0].startswith(b"%PDF-")
+        eventually("the original caller's direct readiness", lambda: request(CALLERS[owner], "/health"))
+    finally:
+        maintenance(owner, False)
+
+    eventually("both callers rejoining Consul", lambda: expect_callers(CALLERS))
+    # Force the restored caller to serve the request, independent of slot order
+    # or which backend source affinity selects when both are available.
+    other_id = next(iter(other))
+    maintenance(other_id, True)
+    try:
+        eventually("the restored caller passing", lambda: expect_callers({owner: CALLERS[owner]}))
+        eventually("HAProxy routing to the restored caller", lambda: gateway(report))
+        gateway(other_report, 404)
+    finally:
+        maintenance(other_id, False)
+    eventually("both callers passing after recovery", lambda: expect_callers(CALLERS))
+    gateway(f"{org}/employees/{employee_id}", 204, method="DELETE")
+    gateway(org, 204, method="DELETE")
+    gateway(org, 404)
+    check_disk_headroom(*budgets)
+    print("Helios deployment E2E passed")
+
+
+if __name__ == "__main__":
+    verify()

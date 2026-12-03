@@ -34,7 +34,8 @@ tasks.register("generateTls") {
     val server = File(tlsDir, "server.p12")
     val truststore = File(tlsDir, "truststore.p12")
     val haproxyPem = File(tlsDir, "haproxy.pem")
-    outputs.files(server, truststore, haproxyPem)
+    val crt = File(tlsDir, "server.crt")
+    outputs.files(server, truststore, haproxyPem, crt)
     doLast {
         fun run(vararg command: String, environment: Map<String, String> = emptyMap()) {
             val builder = ProcessBuilder(*command).inheritIO()
@@ -56,7 +57,7 @@ tasks.register("generateTls") {
         if (server.exists() && !hasDockerAlias) {
             check(server.delete()) { "Could not replace the local TLS certificate without the Docker app SAN" }
             truststore.delete()
-            File(tlsDir, "server.crt").delete()
+            crt.delete()
             if (haproxyPem.isDirectory) haproxyPem.deleteRecursively() else haproxyPem.delete()
         }
         if (!server.exists()) {
@@ -65,9 +66,10 @@ tasks.register("generateTls") {
                 "-dname", "CN=localhost, OU=SOA Lab, O=IFMO, C=RU",
                 "-ext", "SAN=dns:localhost,dns:app,dns:helios,dns:se.ifmo.ru,dns:helios.cs.ifmo.ru,ip:127.0.0.1")
         }
-        if (!truststore.exists()) {
-            val crt = File(tlsDir, "server.crt")
+        if (!crt.exists()) {
             run(keytool, "-exportcert", "-rfc", "-alias", "soa-lab2", "-keystore", server.absolutePath, "-storepass", "changeit", "-file", crt.absolutePath)
+        }
+        if (!truststore.exists()) {
             run(keytool, "-importcert", "-noprompt", "-alias", "soa-lab2", "-file", crt.absolutePath, "-storetype", "PKCS12",
                 "-keystore", truststore.absolutePath, "-storepass", "changeit")
         }

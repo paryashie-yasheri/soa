@@ -29,7 +29,6 @@ SOA_PROXY_PORT="${SOA_PROXY_PORT:-}"
 SOA_BIND_ADDRESS="${SOA_BIND_ADDRESS:-0.0.0.0}"
 if [[ -n "$SOA_PROXY_PORT" ]]; then
   SOA_BIND_ADDRESS=127.0.0.1
-  DIR="$DIR" bash "$DIR/setup-proxy.sh" check
 fi
 SOA_KEYSTORE_PASSWORD="${SOA_KEYSTORE_PASSWORD:-changeit}"
 SOA_TRUSTSTORE_PASSWORD="${SOA_TRUSTSTORE_PASSWORD:-$SOA_KEYSTORE_PASSWORD}"
@@ -313,13 +312,9 @@ fi
 for endpoint in /organizations /openapi/organizations /ui/; do
   curl --fail --silent --show-error --insecure --max-time 30 "https://localhost:$SOA_HTTPS_PORT$endpoint" > /dev/null
 done
-if [[ -n "$SOA_PROXY_PORT" ]]; then
-  DIR="$DIR" bash "$DIR/setup-proxy.sh" start
-  curl --fail --silent --show-error --location --insecure --max-redirs 3 --max-time 30 \
-    "http://localhost:$SOA_PROXY_PORT/" > /dev/null
-else
+if [[ -z "$SOA_PROXY_PORT" ]]; then
   curl --fail --silent --show-error --location --insecure --max-redirs 3 --max-time 30 \
     --resolve "$SOA_PUBLIC_HOST:$SOA_HTTPS_REDIRECT_PORT:127.0.0.1" \
     "http://localhost:$SOA_HTTP_PORT/" > /dev/null
 fi
-log "WildFly is running; APIs and UI passed HTTPS checks and HTTP redirect (pid $(cat "$DIR/wildfly.pid"))"
+log "WildFly is running; APIs and UI passed HTTPS checks (pid $(cat "$DIR/wildfly.pid"))"

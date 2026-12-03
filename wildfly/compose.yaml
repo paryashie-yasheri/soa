@@ -155,6 +155,8 @@ services:
 
   haproxy:
     image: haproxy:3.1-alpine
+    # The local TLS key is mounted read-only and generated with mode 0600.
+    user: "0"
     volumes:
       - ../haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ../tls/haproxy.pem:/usr/local/etc/haproxy/haproxy.pem:ro

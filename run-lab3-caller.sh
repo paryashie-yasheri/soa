@@ -35,19 +35,14 @@ if [[ -n "${SOA_INTERNAL_API_TOKEN:-}" && "$ORGANIZATION_INTERNAL_TOKEN" != "$SO
   exit 1
 fi
 
-if [[ "$REPLICA_ONLY" != true ]]; then
-  if [[ "$HAPROXY_BIN" == haproxy && -x "$HOME/.local/bin/haproxy" ]]; then HAPROXY_BIN="$HOME/.local/bin/haproxy"; fi
-  command -v "$HAPROXY_BIN" >/dev/null || { echo "haproxy is required" >&2; exit 1; }
-  if ! "$HAPROXY_BIN" -vv | grep -F ' +SSL ' >/dev/null; then
-    echo "HAProxy at $HAPROXY_BIN lacks TLS support. Run bash $DIR/install-haproxy.sh on this host." >&2
-    exit 1
-  fi
-fi
 command -v "$JAVA_BIN" >/dev/null || { echo "Java is required" >&2; exit 1; }
 [[ -f "$JAR" && -f "$TRUSTSTORE" ]] || { echo "Missing caller jar or TLS truststore in $DIR" >&2; exit 1; }
+if [[ "$REPLICA_ONLY" != true ]]; then
+  DIR="$DIR" HAPROXY_BIN="$HAPROXY_BIN" bash "$DIR/setup-proxy.sh" check
+fi
 
 mkdir -p "$DIR/logs" "$DIR/run"
-names=(orgdirectory1 orgdirectory2 haproxy)
+names=(orgdirectory1 orgdirectory2)
 if [[ "$REPLICA_ONLY" == true ]]; then names=(orgdirectory2); fi
 for name in "${names[@]}"; do
   if [[ -f "$DIR/run/$name.pid" ]]; then
@@ -89,15 +84,17 @@ if [[ "$REPLICA_ONLY" == true ]]; then
   exit 0
 fi
 
-sed "s|@@DIR@@|$DIR|g;s|127.0.0.1:61813|127.0.0.1:$first_port|;s|127.0.0.1:61814|127.0.0.1:$((first_port+1))|;s|127.0.0.1:61811|127.0.0.1:${SOA_HTTPS_PORT:-61811}|" "$DIR/haproxy/helios.cfg" > "$DIR/run/haproxy.cfg"
-"$HAPROXY_BIN" -c -f "$DIR/run/haproxy.cfg"
-nohup "$HAPROXY_BIN" -db -f "$DIR/run/haproxy.cfg" \
-  >"$DIR/logs/haproxy.log" 2>&1 </dev/null &
-echo "$!" > "$DIR/run/haproxy.pid"
+DIR="$DIR" HAPROXY_BIN="$HAPROXY_BIN" bash "$DIR/setup-proxy.sh"
 
 for port in "$first_port" "$((first_port+1))"; do
   echo "Waiting for replica health on $port..."
   curl -fsS --max-time 5 --retry 30 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/health" >/dev/null
 done
-curl -fkSs --retry 10 --retry-delay 1 https://localhost:61815/orgdirectory/order/name/false >/dev/null
-echo "HAProxy exposes https://localhost:61815/orgdirectory/..."
+gateway_port="${SOA_GATEWAY_PORT:-61815}"
+curl -fkSs --retry 10 --retry-connrefused --retry-delay 1 "https://localhost:$gateway_port/orgdirectory/order/name/false" >/dev/null
+if [[ -n "${SOA_PROXY_PORT:-}" ]]; then
+  curl -fkSs --max-time 10 "https://localhost:$SOA_PROXY_PORT/organizations" >/dev/null
+  location="$(curl -fsS --max-time 10 -o /dev/null -w '%{redirect_url}' "http://localhost:$SOA_PROXY_PORT/ui/?check=1")"
+  [[ "$location" == "https://localhost:$gateway_port/ui/?check=1" ]]
+fi
+echo "HAProxy exposes https://localhost:$gateway_port/orgdirectory/..."

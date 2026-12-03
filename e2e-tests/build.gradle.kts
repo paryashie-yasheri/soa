@@ -49,3 +49,12 @@ tasks.register<Exec>("openapiExamples") {
 }
 
 stackDown.configure { mustRunAfter("test", "openapiExamples") }
+
+tasks.register<Exec>("heliosE2e") {
+    group = "verification"
+    description = "Verifies the Helios deployment topology in an isolated Docker Compose network."
+    dependsOn(":lab3Bundle", ":generateTls", ":copyPostgresDriver")
+    mustRunAfter(stackDown)
+    workingDir = rootProject.projectDir
+    commandLine("bash", "e2e-tests/helios/run.sh")
+}

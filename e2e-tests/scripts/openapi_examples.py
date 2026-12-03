@@ -122,7 +122,8 @@ def check(key, actual, generated=False):
         actual = copy.deepcopy(actual)
         for node in actual.iter('creationDate'):
             # Dates are generated at creation, unlike the illustrative sample date.
-            assert node.text == time.strftime('%Y-%m-%d')
+            # WildFly runs in UTC in the Compose container.
+            assert node.text == time.strftime('%Y-%m-%d', time.gmtime())
             node.text = '2024-03-01'
     assert canonical(actual) == canonical(expected), (key, ET.tostring(actual).decode(), EXAMPLES[key])
     CHECKED.add(key)

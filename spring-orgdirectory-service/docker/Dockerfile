@@ -1,4 +1,5 @@
-FROM eclipse-temurin:17-jre
+ARG JRE_VERSION=17
+FROM eclipse-temurin:${JRE_VERSION}-jre
 WORKDIR /app
 COPY spring-orgdirectory-service/build/libs/spring-orgdirectory-service-1.0.0.jar app.jar
 COPY tls/truststore.p12 /app/truststore.p12

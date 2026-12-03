@@ -24,3 +24,30 @@ This reads both source specifications and executes all explicit XML examples aga
 The report is `e2e-tests/build/reports/openapi-examples.json`. Adding an explicit example requires a matching scenario in the runner. Live-document checks also verify that request schemas and examples match the source contracts.
 
 The Swagger helper `scripts/swagger_examples.cjs` opens “Try it out” in a browser but never clicks “Execute”. It is read-only and can target a local UI through `SOA_SWAGGER_URL`.
+
+## Helios deployment topology
+
+```bash
+./gradlew :e2e-tests:heliosE2e
+```
+
+This suite starts a fresh Compose project on one private Docker network with no
+published ports. WildFly, both Spring replicas, HAProxy, Consul and MinIO share
+a network namespace to reproduce Helios loopback. PostgreSQL provides two local
+account logins and default schemas. The stack uses the Helios gateway template,
+unified gateway launcher, and Spring migration script. The client trusts the
+generated local test certificate. The MinIO image builds the community source
+tag corresponding to the FreeBSD binary observed on Helios. The stack also
+uses the observed HAProxy and Consul releases and Java 21 for the callers.
+
+The suite tests the public XML operations through the gateway, legacy HTTP
+redirect and TLS passthrough, Consul discovery and replica exclusion/recovery,
+report affinity and schema isolation, and the MinIO download and document
+workflow. On failure it prints service diagnostics before removing the isolated
+containers, network and volumes. CI and the local deployment gate both run it.
+
+The [Helios limits guide](../docs/helios-limitations.md) describes the
+measured quotas, staging budgets, and per-service memory caps.
+
+The environment uses Linux containers and local credentials. The deploy script
+still checks SSH access and private configuration on Helios before updating it.

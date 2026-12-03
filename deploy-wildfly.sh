@@ -76,6 +76,7 @@ ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wild
 
 echo "==> Deploying the second caller to $SECOND_HOST"
 "$ROOT/deploy-second-caller.sh"
-ssh "$HOST" "cd '$REMOTE_DIR' && bash run-lab3-caller.sh"
+echo "==> Starting the primary caller and unified HAProxy gateway"
+ssh "$HOST" "cd '$REMOTE_DIR' && SOA_HTTPS_PORT='$SOA_HTTPS_PORT' bash run-lab3-caller.sh"
 
 echo "Lab 3 gateway: https://$PUBLIC_HOST:61815/ui/"
