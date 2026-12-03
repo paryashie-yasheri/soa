@@ -202,3 +202,144 @@ export async function getStats(threshold = 1_000_000) {
     ),
   };
 }
+
+export type PayrollForecastInput = {
+  months: number;
+  simulations: number;
+  annualGrowthPercent: number;
+  annualVolatilityPercent: number;
+  seed: number;
+};
+export type PayrollReportStatus = {
+  id: string;
+  state: string;
+  sourceRevision: number;
+  createdAt: string;
+  error?: string;
+  disclaimer?: string;
+  monthlyPayrollRub?: number;
+  employeeCount?: number;
+  employeesWithSalary?: number;
+  employeesWithoutSalary?: number;
+  employeesWithInvalidSalary?: number;
+  points: Array<{
+    month: number;
+    meanRub: number;
+    p05Rub: number;
+    medianRub: number;
+    p95Rub: number;
+  }>;
+};
+export type ReportDocument = {
+  id: string;
+  reportId: string;
+  state: string;
+  externalReference: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const reportPath = "/orgdirectory/reports";
+
+export async function submitPayrollForecast(input: PayrollForecastInput) {
+  const body = `<payrollForecastRequest><months>${input.months}</months><simulations>${input.simulations}</simulations><annualGrowthPercent>${input.annualGrowthPercent}</annualGrowthPercent><annualVolatilityPercent>${input.annualVolatilityPercent}</annualVolatilityPercent><seed>${input.seed}</seed></payrollForecastRequest>`;
+  const xml = await request(`${reportPath}/payroll-forecast`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/xml",
+      Accept: "application/xml",
+      "Idempotency-Key": crypto.randomUUID(),
+    },
+    body,
+  });
+  const doc = parseXml(xml);
+  return {
+    id: text(doc, "report > id"),
+    state: text(doc, "report > state"),
+    sourceRevision: Number(text(doc, "report > sourceRevision")),
+    cached: text(doc, "report > cached") === "true",
+  };
+}
+
+export async function getPayrollReport(id: string): Promise<PayrollReportStatus> {
+  const doc = parseXml(await request(`${reportPath}/${encodeURIComponent(id)}`));
+  const rootNode = doc.querySelector("report");
+  if (!rootNode) throw new Error("The service returned an invalid report status.");
+  const result = rootNode.querySelector("result");
+  const source = result?.querySelector("source");
+  return {
+    id: text(rootNode, "id"),
+    state: text(rootNode, "state"),
+    sourceRevision: Number(text(rootNode, "sourceRevision")),
+    createdAt: text(rootNode, "createdAt"),
+    error: text(rootNode, "error") || undefined,
+    disclaimer: text(result ?? rootNode, "disclaimer") || undefined,
+    monthlyPayrollRub: optionalNumber(text(source ?? rootNode, "monthlyPayrollRub")),
+    employeeCount: optionalNumber(text(source ?? rootNode, "employeeCount")),
+    employeesWithSalary: optionalNumber(text(source ?? rootNode, "employeesWithSalary")),
+    employeesWithoutSalary: optionalNumber(text(source ?? rootNode, "employeesWithoutSalary")),
+    employeesWithInvalidSalary: optionalNumber(text(source ?? rootNode, "employeesWithInvalidSalary")),
+    points: Array.from(result?.querySelectorAll("points > point") ?? []).map((point) => ({
+      month: Number(text(point, "month")),
+      meanRub: Number(text(point, "meanRub")),
+      p05Rub: Number(text(point, "p05Rub")),
+      medianRub: Number(text(point, "medianRub")),
+      p95Rub: Number(text(point, "p95Rub")),
+    })),
+  };
+}
+
+export async function openPayrollReportFile(id: string, format: "csv" | "pdf") {
+  const response = await fetch(`${root}${reportPath}/${encodeURIComponent(id)}/file?format=${format}`);
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body || response.statusText;
+    try {
+      message = text(parseXml(body), "message") || message;
+    } catch {
+      /* preserve a non-XML proxy response */
+    }
+    throw new Error(`${response.status} ${response.statusText}: ${message}`);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `payroll-report-${id}.${format}`;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function submitReportDocument(id: string): Promise<ReportDocument> {
+  return parseDocument(await request(`${reportPath}/${encodeURIComponent(id)}/documents`, {
+    method: "POST",
+    headers: { Accept: "application/xml" },
+  }));
+}
+
+export async function getReportDocument(id: string): Promise<ReportDocument> {
+  return parseDocument(await request(`${reportPath}/documents/${encodeURIComponent(id)}`));
+}
+
+export async function decideReportDocument(id: string, decision: "APPROVED" | "REJECTED"): Promise<ReportDocument> {
+  return parseDocument(await request(`${reportPath}/documents/${encodeURIComponent(id)}/decision`, {
+    method: "POST",
+    headers: { "Content-Type": "application/xml", Accept: "application/xml" },
+    body: `<decision>${decision}</decision>`,
+  }));
+}
+
+function parseDocument(xml: string): ReportDocument {
+  const doc = parseXml(xml);
+  return {
+    id: text(doc, "document > id"),
+    reportId: text(doc, "document > reportId"),
+    state: text(doc, "document > state"),
+    externalReference: text(doc, "document > externalReference"),
+    createdAt: text(doc, "document > createdAt"),
+    updatedAt: text(doc, "document > updatedAt"),
+  };
+}
+
+function optionalNumber(value: string): number | undefined {
+  return value.trim() ? Number(value) : undefined;
+}

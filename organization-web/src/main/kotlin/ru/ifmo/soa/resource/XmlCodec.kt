@@ -70,6 +70,18 @@ object XmlCodec {
         append("</employees>")
     }
 
+    fun payrollSnapshot(snapshot: PayrollSnapshot): String = buildString {
+        append("<payrollSnapshot>")
+        append("<revision>").append(snapshot.revision).append("</revision>")
+        append("<organizationCount>").append(snapshot.organizationCount).append("</organizationCount>")
+        append("<employeeCount>").append(snapshot.employeeCount).append("</employeeCount>")
+        append("<employeesWithSalary>").append(snapshot.employeesWithSalary).append("</employeesWithSalary>")
+        append("<employeesWithoutSalary>").append(snapshot.employeesWithoutSalary).append("</employeesWithoutSalary>")
+        append("<employeesWithInvalidSalary>").append(snapshot.employeesWithInvalidSalary).append("</employeesWithInvalidSalary>")
+        append("<monthlyPayrollRub>").append(snapshot.monthlyPayrollRub).append("</monthlyPayrollRub>")
+        append("</payrollSnapshot>")
+    }
+
     fun groups(items: Map<String, Int>): String = buildString {
         append("<groups>")
         items.forEach { (name, count) ->

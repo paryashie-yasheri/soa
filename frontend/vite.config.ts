@@ -10,7 +10,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/organizations": { target: "https://localhost:61811", secure: false },
-      "/orgdirectory": { target: "https://localhost:61811", secure: false },
+      "/orgdirectory": { target: "https://localhost:62812", secure: false },
     },
   },
   build: { outDir: "dist", emptyOutDir: true },

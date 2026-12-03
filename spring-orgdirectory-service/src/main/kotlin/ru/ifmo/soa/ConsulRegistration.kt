@@ -18,7 +18,7 @@ import java.time.Duration
 class ConsulRegistration(private val environment: Environment, private val json: ObjectMapper) {
     private val consul = environment.getProperty("CONSUL_HTTP_ADDR", "http://127.0.0.1:61818").trimEnd('/')
     private val port = environment.getRequiredProperty("server.port").toInt()
-    private val serviceId = "soa-orgdirectory-$port"
+    private val serviceId = environment.getProperty("CONSUL_SERVICE_ID", "soa-orgdirectory-$port")
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
     private var registered = false
 

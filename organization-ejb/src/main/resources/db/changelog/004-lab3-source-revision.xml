@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="004-lab3-source-revision" author="soa">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists schemaName="s389491" tableName="lab3_source_revision"/></not>
+        </preConditions>
+        <createTable schemaName="s389491" tableName="lab3_source_revision">
+            <column name="id" type="smallint">
+                <constraints primaryKey="true" primaryKeyName="lab3_source_revision_pkey" nullable="false"/>
+            </column>
+            <column name="revision" type="bigint" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <insert schemaName="s389491" tableName="lab3_source_revision">
+            <column name="id" valueNumeric="1"/>
+            <column name="revision" valueNumeric="0"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>

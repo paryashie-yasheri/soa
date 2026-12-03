@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="orgdirectory-001-report-jobs" author="soa">
+        <createTable schemaName="orgdirectory" tableName="report_queue_guard">
+            <column name="id" type="smallint"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="created_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <insert schemaName="orgdirectory" tableName="report_queue_guard"><column name="id" valueNumeric="1"/></insert>
+        <createTable schemaName="orgdirectory" tableName="payroll_reports">
+            <column name="id" type="uuid"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="idempotency_key" type="varchar(200)"><constraints nullable="false" unique="true" uniqueConstraintName="payroll_reports_idempotency_key_uq"/></column>
+            <column name="request_hash" type="char(64)"><constraints nullable="false"/></column>
+            <column name="cache_key" type="char(64)"><constraints nullable="false"/></column>
+            <column name="source_revision" type="bigint"><constraints nullable="false"/></column>
+            <column name="request_json" type="text"><constraints nullable="false"/></column>
+            <column name="snapshot_json" type="text"><constraints nullable="false"/></column>
+            <column name="status" type="varchar(16)" defaultValue="QUEUED"><constraints nullable="false" checkConstraint="status in ('QUEUED','RUNNING','COMPLETED','FAILED')"/></column>
+            <column name="served_from_cache" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+            <column name="created_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="started_at" type="timestamp with time zone"/>
+            <column name="finished_at" type="timestamp with time zone"/>
+            <column name="run_after" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="attempts" type="integer" defaultValueNumeric="0"><constraints nullable="false" checkConstraint="attempts &gt;= 0"/></column>
+            <column name="lease_owner" type="varchar(200)"/>
+            <column name="lease_until" type="timestamp with time zone"/>
+            <column name="result_json" type="text"/>
+            <column name="csv_key" type="text"/>
+            <column name="pdf_key" type="text"/>
+            <column name="last_error" type="varchar(1000)"/>
+        </createTable>
+        <createIndex schemaName="orgdirectory" tableName="payroll_reports" indexName="payroll_reports_queue_idx">
+            <column name="status"/><column name="run_after"/><column name="created_at"/>
+        </createIndex>
+        <createIndex schemaName="orgdirectory" tableName="payroll_reports" indexName="payroll_reports_lease_idx">
+            <column name="lease_until"/>
+        </createIndex>
+    </changeSet>
+    <changeSet id="orgdirectory-002-report-cache" author="soa">
+        <createTable schemaName="orgdirectory" tableName="report_cache">
+            <column name="cache_key" type="char(64)"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="source_revision" type="bigint"><constraints nullable="false"/></column>
+            <column name="algorithm_version" type="varchar(64)"><constraints nullable="false"/></column>
+            <column name="result_json" type="text"><constraints nullable="false"/></column>
+            <column name="csv_key" type="text"><constraints nullable="false"/></column>
+            <column name="pdf_key" type="text"><constraints nullable="false"/></column>
+            <column name="created_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="expires_at" type="timestamp with time zone"><constraints nullable="false"/></column>
+        </createTable>
+        <createIndex schemaName="orgdirectory" tableName="report_cache" indexName="report_cache_expiry_idx"><column name="expires_at"/></createIndex>
+    </changeSet>
+    <changeSet id="orgdirectory-003-document-workflow" author="soa">
+        <createTable schemaName="orgdirectory" tableName="documents">
+            <column name="id" type="uuid"><constraints primaryKey="true" nullable="false"/></column>
+            <column name="report_id" type="uuid"><constraints nullable="false" unique="true" uniqueConstraintName="documents_report_id_uq"/></column>
+            <column name="status" type="varchar(16)" defaultValue="SUBMITTED"><constraints nullable="false" checkConstraint="status in ('SUBMITTED','APPROVED','REJECTED')"/></column>
+            <column name="external_reference" type="varchar(200)"><constraints nullable="false"/></column>
+            <column name="created_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+            <column name="updated_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="orgdirectory" baseTableName="documents" baseColumnNames="report_id"
+                                 referencedTableSchemaName="orgdirectory" referencedTableName="payroll_reports" referencedColumnNames="id"
+                                 constraintName="documents_report_fk" onDelete="RESTRICT"/>
+        <createTable schemaName="orgdirectory" tableName="document_events">
+            <column name="id" type="bigint" autoIncrement="true"><constraints primaryKey="true" primaryKeyName="document_events_pkey" nullable="false"/></column>
+            <column name="document_id" type="uuid"><constraints nullable="false"/></column>
+            <column name="event_type" type="varchar(32)"><constraints nullable="false"/></column>
+            <column name="payload" type="text"/>
+            <column name="created_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="orgdirectory" baseTableName="document_events" baseColumnNames="document_id"
+                                 referencedTableSchemaName="orgdirectory" referencedTableName="documents" referencedColumnNames="id"
+                                 constraintName="document_events_document_fk" onDelete="CASCADE"/>
+    </changeSet>
+    <changeSet id="orgdirectory-004-report-request-keys" author="soa">
+        <createTable schemaName="orgdirectory" tableName="report_request_keys">
+            <column name="idempotency_key" type="varchar(200)">
+                <constraints primaryKey="true" primaryKeyName="report_request_keys_pkey" nullable="false"/>
+            </column>
+            <column name="request_hash" type="char(64)"><constraints nullable="false"/></column>
+            <column name="report_id" type="uuid"><constraints nullable="false"/></column>
+            <column name="created_at" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addForeignKeyConstraint baseTableSchemaName="orgdirectory" baseTableName="report_request_keys" baseColumnNames="report_id"
+                                 referencedTableSchemaName="orgdirectory" referencedTableName="payroll_reports" referencedColumnNames="id"
+                                 constraintName="report_request_keys_report_fk" onDelete="CASCADE"/>
+        <createIndex schemaName="orgdirectory" tableName="report_request_keys" indexName="report_request_keys_report_idx">
+            <column name="report_id"/>
+        </createIndex>
+        <sql>INSERT INTO orgdirectory.report_request_keys(idempotency_key,request_hash,report_id)
+             SELECT idempotency_key,request_hash,id FROM orgdirectory.payroll_reports
+             ON CONFLICT (idempotency_key) DO NOTHING</sql>
+    </changeSet>
+</databaseChangeLog>

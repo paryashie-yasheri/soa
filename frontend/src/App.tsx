@@ -23,6 +23,7 @@ import {
   CircleHelp,
   Code2,
   Filter,
+  FileText,
   Gauge,
   GitBranch,
   LoaderCircle,
@@ -52,8 +53,9 @@ import {
   type Organization,
   type OrganizationInput,
 } from "./lib/api";
+import { ReportsPage } from "./ReportsPage";
 
-type Page = "organizations" | "directory" | "insights";
+type Page = "organizations" | "directory" | "insights" | "reports";
 const initialFilters: Filters = {
   name: "",
   type: "",
@@ -303,6 +305,13 @@ function App() {
           >
             <Activity size={17} /> Statistics
           </button>
+          <button
+            aria-current={page === "reports" ? "page" : undefined}
+            className={`nav-item ${page === "reports" ? "active" : ""}`}
+            onClick={() => setPage("reports")}
+          >
+            <FileText size={17} /> Payroll reports
+          </button>
           <div className="nav-label space-top">REFERENCE</div>
           <a className="nav-item" href="./docs/" target="_blank">
             <BookOpen size={17} /> Swagger UI{" "}
@@ -345,7 +354,9 @@ function App() {
               ? "Organizations"
               : page === "directory"
                 ? "OrgDirectory"
-                : "Statistics"}
+                : page === "insights"
+                  ? "Statistics"
+                  : "Payroll reports"}
           </div>
           <div className="top-actions">
             <button
@@ -732,6 +743,7 @@ function App() {
             </>
           )}
           {page === "directory" && <DirectoryPage />}
+          {page === "reports" && <ReportsPage />}
           {page === "insights" && (
             <InsightsPage
               stats={stats.data}

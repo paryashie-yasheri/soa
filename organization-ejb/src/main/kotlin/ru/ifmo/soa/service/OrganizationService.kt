@@ -95,6 +95,17 @@ class OrganizationService : OrganizationRemote {
     override fun uniqueTurnovers(): List<Int?> =
         repository.allModels().map { it.annualTurnover }.distinct().sortedWith(compareBy<Int?> { it })
 
+    @Transactional
+    override fun filterByEmployeeCount(minimum: Int, maximum: Int, page: Int, size: Int): OrganizationPage {
+        if (minimum < 0 || maximum < minimum) throw ServiceFault(400, "Диапазон количества сотрудников некорректен")
+        if (page < 1) throw ServiceFault(400, "page должен быть не меньше 1")
+        if (size !in 1..100) throw ServiceFault(400, "size должен быть от 1 до 100")
+        return repository.withEmployeeCountBetween(minimum, maximum, page, size)
+    }
+
+    @Transactional
+    override fun payrollSnapshot(): PayrollSnapshot = repository.payrollSnapshot()
+
     private fun validate(input: OrganizationInput) {
         if (!input.coordinates.x.isFinite()) throw ServiceFault(400, "coordinates.x должен быть конечным числом")
         if (input.name.isEmpty()) throw ServiceFault(400, "Поле name не может быть пустым")

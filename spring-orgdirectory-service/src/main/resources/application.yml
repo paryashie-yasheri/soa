@@ -4,3 +4,37 @@ server:
 spring:
   application:
     name: soa-orgdirectory
+  datasource:
+    url: ${ORGDIR_DB_URL:jdbc:postgresql://localhost:15432/soa?currentSchema=orgdirectory}
+    username: ${ORGDIR_DB_USER:soa}
+    password: ${ORGDIR_DB_PASSWORD:soa-local}
+    hikari:
+      maximum-pool-size: ${ORGDIR_DB_POOL_SIZE:4}
+      minimum-idle: 1
+      connection-timeout: 3000
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.xml
+    default-schema: orgdirectory
+    liquibase-schema: orgdirectory
+    database-change-log-table: databasechangelog_orgdirectory
+    database-change-log-lock-table: databasechangeloglock_orgdirectory
+  jackson:
+    default-property-inclusion: non_null
+organization:
+  service:
+    url: ${ORGANIZATION_SERVICE_URL:https://localhost:61811}
+  consul:
+    url: ${CONSUL_HTTP_ADDR:http://localhost:8500}
+  internal:
+    token: ${ORGANIZATION_INTERNAL_TOKEN:}
+reports:
+  worker:
+    enabled: ${REPORT_WORKER_ENABLED:true}
+    lease-seconds: ${REPORT_LEASE_SECONDS:300}
+    poll-interval-ms: ${REPORT_POLL_INTERVAL_MS:1000}
+    max-queued: ${REPORT_MAX_QUEUED:100}
+    max-attempts: ${REPORT_MAX_ATTEMPTS:3}
+  algorithm-version: monte-carlo-payroll-v1
+  cache-days: ${REPORT_CACHE_DAYS:90}
+  s3:
+    enabled: true
