@@ -4,7 +4,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST="${HOST:-helios}"
+REMOTE_DIR="${REMOTE_DIR:-/home/studs/s389491/soa-lab2}"
 SECOND_HOST="${SECOND_HOST:-helios2}"
+SECOND_DIR="${SECOND_DIR:-/home/studs/s408614/soa-lab3}"
 STAGING="$(mktemp -d "${TMPDIR:-/tmp}/soa-lab3-deploy.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 
@@ -29,6 +31,16 @@ echo "==> Checking SSH access to $HOST and $SECOND_HOST"
 ssh "$HOST" true
 ssh "$SECOND_HOST" true
 
+echo "==> Checking private OrgDirectory configuration"
+if ! ssh "$HOST" "test -r '$REMOTE_DIR/.orgdirectory.env'"; then
+  echo "Missing $HOST:$REMOTE_DIR/.orgdirectory.env; create it from the template with this account's DB credentials and shared S3/Consul settings, then chmod 600" >&2
+  exit 1
+fi
+if ! ssh "$SECOND_HOST" "test -r '$SECOND_DIR/.orgdirectory.env'"; then
+  echo "Missing $SECOND_HOST:$SECOND_DIR/.orgdirectory.env; create it from the template with this account's DB credentials and shared S3/Consul settings, then chmod 600" >&2
+  exit 1
+fi
+
 python3 -m venv "$STAGING/venv"
 "$STAGING/venv/bin/python" -m pip install --disable-pip-version-check \
   -r "$ROOT/e2e-tests/requirements.txt"
@@ -48,5 +60,5 @@ cp "$ROOT/wildfly/postgresql-module/postgresql-42.7.5.jar" \
   "$ARTIFACT_DIR/postgresql-module/postgresql-42.7.5.jar"
 
 echo "==> Deploying the verified build to both Helios accounts"
-HOST="$HOST" SECOND_HOST="$SECOND_HOST" ARTIFACT_DIR="$ARTIFACT_DIR" \
+HOST="$HOST" REMOTE_DIR="$REMOTE_DIR" SECOND_HOST="$SECOND_HOST" SECOND_DIR="$SECOND_DIR" ARTIFACT_DIR="$ARTIFACT_DIR" \
   "$ROOT/deploy-wildfly.sh"

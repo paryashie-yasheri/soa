@@ -14,8 +14,8 @@ spring:
       connection-timeout: 3000
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.xml
-    default-schema: orgdirectory
-    liquibase-schema: orgdirectory
+    default-schema: ${ORGDIR_DB_SCHEMA:${ORGDIR_DB_USER:orgdirectory}}
+    liquibase-schema: ${ORGDIR_DB_SCHEMA:${ORGDIR_DB_USER:orgdirectory}}
     database-change-log-table: databasechangelog_orgdirectory
     database-change-log-lock-table: databasechangeloglock_orgdirectory
   jackson:

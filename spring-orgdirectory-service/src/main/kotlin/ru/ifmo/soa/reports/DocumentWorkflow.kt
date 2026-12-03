@@ -39,22 +39,22 @@ data class StoredDocument(
 class DocumentStore(private val jdbc: JdbcTemplate) {
     @Transactional
     fun submit(reportId: UUID, externalReference: String): StoredDocument {
-        jdbc.query("select id from orgdirectory.report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
+        jdbc.query("select id from report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
         val report = jdbc.query(
-            "select status from orgdirectory.payroll_reports where id=? for update",
+            "select status from payroll_reports where id=? for update",
             { rs, _ -> rs.getString("status") },
             reportId,
         ).firstOrNull() ?: throw ReportFault(404, "Отчёт не найден")
         if (report != "COMPLETED") throw ReportFault(409, "Передать в документооборот можно только готовый отчёт")
         val id = UUID.randomUUID()
         val inserted = jdbc.update(
-            """insert into orgdirectory.documents(id,report_id,status,external_reference)
+            """insert into documents(id,report_id,status,external_reference)
                values (?,?,'SUBMITTED',?) on conflict (report_id) do nothing""",
             id, reportId, externalReference,
         )
         if (inserted > 0) {
             jdbc.update(
-                "insert into orgdirectory.document_events(document_id,event_type,payload) values (?,? ,?)",
+                "insert into document_events(document_id,event_type,payload) values (?,? ,?)",
                 id, "SUBMITTED", "mock-1c:$externalReference",
             )
         }
@@ -63,32 +63,32 @@ class DocumentStore(private val jdbc: JdbcTemplate) {
 
     @Transactional
     fun decide(id: UUID, decision: String): StoredDocument {
-        jdbc.query("select id from orgdirectory.report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
+        jdbc.query("select id from report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
         val current = jdbc.query(
-            "select * from orgdirectory.documents where id=? for update",
+            "select * from documents where id=? for update",
             DOCUMENT_MAPPER,
             id,
         ).firstOrNull() ?: throw ReportFault(404, "Документ не найден")
         if (current.state != "SUBMITTED") throw ReportFault(409, "Решение уже зафиксировано")
         jdbc.update(
-            "update orgdirectory.documents set status=?,updated_at=current_timestamp where id=?",
+            "update documents set status=?,updated_at=current_timestamp where id=?",
             decision, id,
         )
         jdbc.update(
-            "insert into orgdirectory.document_events(document_id,event_type,payload) values (?,?,?)",
+            "insert into document_events(document_id,event_type,payload) values (?,?,?)",
             id, decision, "mock-1c:${current.externalReference}",
         )
         return find(id) ?: throw IllegalStateException("Document update disappeared")
     }
 
     fun find(id: UUID): StoredDocument? = jdbc.query(
-        "select * from orgdirectory.documents where id=?",
+        "select * from documents where id=?",
         DOCUMENT_MAPPER,
         id,
     ).firstOrNull()
 
     fun findByReportId(id: UUID): StoredDocument? = jdbc.query(
-        "select * from orgdirectory.documents where report_id=?",
+        "select * from documents where report_id=?",
         DOCUMENT_MAPPER,
         id,
     ).firstOrNull()

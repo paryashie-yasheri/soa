@@ -87,6 +87,7 @@ services:
       CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory1
       CONSUL_SERVICE_ADDRESS: orgdirectory1
       ORGDIR_DB_URL: jdbc:postgresql://db:5432/soa?currentSchema=orgdirectory
+      ORGDIR_DB_SCHEMA: orgdirectory
       ORGDIR_DB_USER: soa
       ORGDIR_DB_PASSWORD: soa-local
       ORGDIR_S3_ENDPOINT: http://rustfs:9000
@@ -126,6 +127,7 @@ services:
       CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory2
       CONSUL_SERVICE_ADDRESS: orgdirectory2
       ORGDIR_DB_URL: jdbc:postgresql://db:5432/soa?currentSchema=orgdirectory
+      ORGDIR_DB_SCHEMA: orgdirectory
       ORGDIR_DB_USER: soa
       ORGDIR_DB_PASSWORD: soa-local
       ORGDIR_S3_ENDPOINT: http://rustfs:9000

@@ -123,7 +123,7 @@ The user interface includes a payroll scenario form, async status polling, CSV/P
 
 CI in `.github/workflows/ci.yml` builds and tests each push and pull request; it has no server credentials and never deploys. To build, run the full local verification suite, and deploy to both Helios accounts with one command, configure SSH aliases `helios` and `helios2`, then run `./deploy.sh`. Server TLS keys, database passwords and `.orgdirectory.env` stay on the servers. See [the redesign and deployment guide](docs/lab3-redesign.md) for the architecture and server prerequisites.
 
-The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. The remote deployment therefore runs two Spring processes with separate homes, not two machine-level fault domains. Both must reach one shared PostgreSQL database, one shared S3 endpoint and one Consul agent. A persistent S3-compatible endpoint must be provisioned before running `./deploy.sh`; the RustFS Docker service in Compose is for local integration testing only.
+The Helios aliases `helios` and `helios2` are separate accounts on the same physical host, not separate machine-level fault domains. Each Spring process uses its account's existing PostgreSQL login and default schema, so its report queue/cache is independent. HAProxy keeps a client's report flow on one replica; both accounts use the same S3 endpoint and Consul agent. Local Compose uses RustFS; the current Helios deployment uses a user-local MinIO process.
 
 Useful commands:
 

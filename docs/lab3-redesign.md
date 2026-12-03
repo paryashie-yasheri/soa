@@ -2,7 +2,7 @@
 
 ## Цель
 
-Сохранить публичные XML API лабораторных работ 1–2 и сделать OrgDirectory полезным отдельным сервисом: добавить ограниченную CPU-heavy обработку отчётов, общую очередь и кэш для двух экземпляров, хранение готовых файлов в S3-совместимом объектном хранилище и демонстрационный документооборот. Локальный интеграционный стенд должен воспроизводить эту схему. GitHub Actions проверяет изменения; ручной `./deploy.sh` локально запускает ту же проверку и выкладывает собранную версию на два аккаунта Helios.
+Сохранить публичные XML API лабораторных работ 1–2 и добавить ограниченную CPU-heavy обработку отчётов, асинхронную очередь и кэш, хранение готовых файлов в S3-совместимом объектном хранилище и демонстрационный документооборот. Локальный Compose использует общую очередь; на Helios учётные записи используют отдельные схемы PostgreSQL по умолчанию. GitHub Actions проверяет изменения; локальный `./deploy.sh` собирает и выкладывает версию на два аккаунта.
 
 ## Развёртывание сейчас
 
@@ -14,17 +14,17 @@ flowchart LR
   Proxy -->|/orgdirectory/*| Caller2[Spring Boot replica 2 :61817]
   Caller1 -->|Consul DNS and HTTPS| WildFly
   Caller2 -->|Consul API and HTTPS| WildFly
-  Caller1 --> SharedDB[(Shared PostgreSQL)]
-  Caller2 --> SharedDB
+  Caller1 -->|default schema s389491| PG[(PostgreSQL database studs)]
+  Caller2 -->|default schema s408614| PG
   Caller1 --> SharedS3[(Private S3-compatible store)]
   Caller2 --> SharedS3
-  WildFly --> SharedDB
+  WildFly -->|default schema s389491| PG
   Caller1 -. register and health .-> Consul[Consul agent]
   Caller2 -. register and health .-> Consul
   WildFly -. register .-> Consul
 ```
 
-`helios` and `helios2` are separate user accounts on one physical Helios machine. The two Spring JVMs have separate homes and process quotas, but share the same loopback interface and host ports. This is two application instances, not physical multi-node fault tolerance. Both instances must point to the same PostgreSQL database/schema, the same private S3 bucket, and the same Consul agent. A service address registered as `127.0.0.1` is correct only while both accounts run on that same machine. If they move to different machines, configure reachable service addresses, Consul connectivity, the WildFly endpoint and HAProxy backend addresses together.
+`helios` and `helios2` are separate Unix accounts on one physical Helios machine. Each Spring JVM uses its account's default PostgreSQL schema (`s389491` or `s408614`), so report queues, caches and document statuses are separate. Both connect to the same PostgreSQL database, S3 bucket and Consul agent. HAProxy uses source-IP affinity so one client's report creation and polling reach the same replica. This simulates two service accounts, not shared-queue semantics or physical multi-node fault tolerance. A registered address of `127.0.0.1` is valid only on this host.
 
 The public Lab 2 URLs, methods, XML payloads and status codes remain intact. The UI is served from WildFly at `/ui/`; the gateway sends directory and report paths to Spring after removing `/orgdirectory`.
 
@@ -40,18 +40,18 @@ The public Lab 2 URLs, methods, XML payloads and status codes remain intact. The
 
 1. `POST /orgdirectory/reports/payroll-forecast` принимает XML с горизонтом, количеством сценариев, допущениями роста/волатильности и seed. Обязателен `Idempotency-Key`.
 2. Spring проверяет диапазоны и внутренний ключ доступа. Одним запросом к Organization Service получает согласованный payroll snapshot: revision, количество организаций и сотрудников, суммы и категории зарплат.
-3. Spring отвечает `202 Accepted` и `Location`, записывает задание в общую PostgreSQL очередь и быстро освобождает HTTP-поток.
-4. Фоновые workers обеих реплик забирают задания через `FOR UPDATE SKIP LOCKED` и ограниченную lease. Один и тот же job не исполняется одновременно двумя репликами.
+3. Spring отвечает `202 Accepted` и `Location`, записывает задание в PostgreSQL. В локальном Compose очередь общая; на Helios запись попадает в схему той учётной записи, куда HAProxy направил запрос.
+4. В локальном Compose фоновые workers обеих реплик забирают задания из общей очереди через `FOR UPDATE SKIP LOCKED` и lease. На Helios worker читает очередь своей учётной записи; привязка клиента удерживает весь поток отчёта на этой реплике.
 5. Worker считает bounded Monte Carlo сценарии, сохраняет CSV/PDF в приватный S3 bucket, а результат и S3 object keys — в PostgreSQL.
 6. Клиент опрашивает `GET /orgdirectory/reports/{id}` и после `COMPLETED` может скачать `GET /orgdirectory/reports/{id}/file?format=csv|pdf`.
 
-Максимум — 36 месяцев и 50 000 симуляций на запрос; каждая реплика запускает один CPU worker; глобальная очередь принимает не более 100 активных заданий. Повторный ключ с тем же телом возвращает прежнее задание, с другим телом — `409`. Результат кэшируется 90 дней по исходной revision, параметрам и версии алгоритма. Statement-level triggers увеличивают revision при INSERT/UPDATE/DELETE/TRUNCATE организаций и сотрудников один раз на SQL statement, чтобы массовые записи не сериализовались на счётчике по одной строке. Lease истекает через 5 минут; сбой повторяется не более трёх раз с задержкой, после чего статус становится `FAILED`.
+Максимум — 36 месяцев и 50 000 симуляций на запрос; каждая реплика запускает один CPU worker. Локальная общая очередь принимает не более 100 активных заданий; на Helios лимит действует отдельно в каждой пользовательской схеме. Повторный ключ с тем же телом в той же очереди возвращает прежнее задание, с другим телом — `409`. Результат кэшируется 90 дней по исходной revision, параметрам и версии алгоритма. Statement-level triggers увеличивают revision при INSERT/UPDATE/DELETE/TRUNCATE организаций и сотрудников один раз на SQL statement, чтобы массовые записи не сериализовались на счётчике по одной строке. Lease истекает через 5 минут; сбой повторяется не более трёх раз с задержкой, после чего статус становится `FAILED`.
 
 `Employee.salary` не содержит ни валюты, ни периода, ни истории. Поэтому реализация явно трактует доступные значения как месячные RUB, считает отчёт сценарным расчётом с введёнными пользователем предположениями и не называет его статистическим прогнозом. Отсутствующие зарплаты учитываются отдельно, отрицательные и не конечные значения исключаются. Это допущение нужно согласовать с преподавателем и предметной областью перед использованием реальных данных.
 
 ### Кэш, очередь и отказоустойчивость
 
-- PostgreSQL хранит очередь, lease, идемпотентность, кэш метаданных и статусы документооборота. Это общее состояние обеих Spring реплик.
+- PostgreSQL хранит очередь, lease, идемпотентность, кэш метаданных и статусы документооборота. В локальном Compose это общее состояние реплик; на Helios данные разделены по схемам пользователей.
 - S3 хранит отчётные объекты. Bucket создаётся закрытым по умолчанию; публичная политика в проекте не добавляется.
 - При полном лимите очередь отвечает `429`. При отсутствии корректных зарплат endpoint отвечает `422`.
 - При недоступной БД или S3 readiness `/health` возвращает `503`. Consul исключает экземпляр из пула после неуспешной проверки.
@@ -99,13 +99,13 @@ HOST=helios SECOND_HOST=helios2 PUBLIC_HOST=helios.cs.ifmo.ru ./deploy.sh
 
 Настрой локальные SSH-алиасы в `~/.ssh/config` и добавь соответствующие ключи в `ssh-agent`/Keychain. Скрипту не нужны GitHub secrets и ему нельзя передавать пароли аргументами командной строки. На серверах заранее должны находиться приватные `.env` и `.orgdirectory.env`; deploy передаёт только код и миграции, но не копирует секреты.
 
-На общем PostgreSQL один раз создать роль и schema по [ops/postgres/provision-orgdirectory-role.sql](../ops/postgres/provision-orgdirectory-role.sql), затем задать пароль роли через `psql \password soa_orgdirectory`. На обоих аккаунтах заранее создать `.orgdirectory.env` из `wildfly/.orgdirectory.env.example`, настроить один и тот же shared PostgreSQL/S3/Consul, одинаковый `ORGANIZATION_INTERNAL_TOKEN` и выполнить `chmod 600`. На основном аккаунте также нужен приватный `.env` для WildFly, включающий тот же `SOA_INTERNAL_API_TOKEN`; его пример — `wildfly/.env.example`.
+На Helios используется существующий PostgreSQL login каждого аккаунта и его схема по умолчанию: `s389491` пишет в `s389491`, `s408614` — в `s408614`. Дополнительные роли и схемы создавать не нужно. Liquibase запускается отдельно под каждой учётной записью, поэтому очередь, кэш и статусы документов у реплик отдельные. HAProxy использует привязку по IP клиента, чтобы создание отчёта и последующий polling попадали в одну реплику. Это имитирует размещение на двух аккаунтах, но не даёт общей очереди или отказоустойчивого кластера.
 
 ### S3 на Helios
 
-Локальный интеграционный S3 backend — RustFS в Docker. Текущие Helios аккаунты работают на общей FreeBSD машине без Docker/Podman, поэтому этот Compose контейнер не является production установкой и CI не ставит его на Helios. У обоих аккаунтов должен быть endpoint S3, доступный по сети, с постоянным хранилищем, отдельными credentials и приватным bucket. Можно разместить S3 backend на отдельном Linux узле или использовать уже доступный совместимый сервис. Если S3 endpoint ещё не готов, не запускай `./deploy.sh`: readiness Spring будет `503`, а второй экземпляр не сможет стартовать.
+Локальный Compose использует RustFS. На Helios deploy запускает уже установленный в домашнем каталоге MinIO под учётной записью `s389491`: API слушает `127.0.0.1:61823`, console — `127.0.0.1:61824`, данные лежат в `~/.local/share/soa-lab3/minio`. Секреты хранятся в приватных `.minio.env` и `.orgdirectory.env`; оба аккаунта используют один bucket через loopback. Это временный стенд для лабораторной, не production storage. После перезапуска самого процесса его можно запустить командой `bash /home/studs/s389491/soa-lab2/start-minio.sh`; deploy делает это автоматически.
 
-`deploy.sh` ожидает Java 17+, Bun, работающий Docker, Python 3, SSH и rsync на локальной машине. На серверах должны быть доступны PostgreSQL, Consul и HAProxy. Скрипт не устанавливает PostgreSQL или S3 storage, не создаёт серверные секреты и не меняет удалённые системные firewall правила.
+`deploy.sh` ожидает Java 17+, Bun, Docker, Python 3, SSH и rsync локально. PostgreSQL должен быть доступен обоим аккаунтам. На Helios deploy запускает пользовательский MinIO, при необходимости собирает HAProxy и использует пользовательский Consul/WildFly. Он не устанавливает системные пакеты, не меняет firewall и не передаёт серверные секреты.
 
 ## Ключевые файлы
 
