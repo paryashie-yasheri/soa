@@ -1,12 +1,7 @@
 package ru.ifmo.soa.reports
 
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Repository
-import org.springframework.transaction.annotation.Transactional
-import java.sql.ResultSet
-import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
 
@@ -28,23 +23,21 @@ data class StoredReport(
     val csvKey: String?,
     val pdfKey: String?,
     val error: String?,
+    val runAfter: Instant = createdAt,
+    val leaseOwner: String? = null,
+    val leaseUntil: Instant? = null,
 )
 
 @Repository
 class ReportStore(
-    private val jdbc: JdbcTemplate,
+    private val state: DirectoryStateStore,
     @Value("\${reports.worker.max-queued:100}") private val maxQueued: Int,
     @Value("\${reports.worker.max-attempts:3}") private val maxAttempts: Int,
     @Value("\${reports.cache-days:90}") private val cacheDays: Int,
 ) {
     fun existing(idempotencyKey: String, requestHash: String): StoredReport? =
-        findByIdempotencyKey(idempotencyKey)?.also { existing ->
-            if (existing.requestHash != requestHash) {
-                throw ReportFault(409, "Idempotency-Key уже использован для другого запроса")
-            }
-        }
+        existing(state.read(), idempotencyKey, requestHash)
 
-    @Transactional
     fun enqueue(
         id: UUID,
         idempotencyKey: String,
@@ -53,162 +46,87 @@ class ReportStore(
         sourceRevision: Long,
         requestJson: String,
         snapshotJson: String,
-    ): Pair<StoredReport, Boolean> {
-        jdbc.query("select id from report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
-        findByIdempotencyKey(idempotencyKey)?.let { existing ->
-            if (existing.requestHash != requestHash) {
-                throw ReportFault(409, "Idempotency-Key уже использован для другого запроса")
-            }
-            return existing to false
+    ): Pair<StoredReport, Boolean> = state.update { current ->
+        existing(current, idempotencyKey, requestHash)?.let { return@update it to false }
+        val now = Instant.now()
+        val cached = current.cache[cacheKey]?.takeIf { it.expiresAt > now }
+            ?.let { current.reports.getValue(it.reportId) }
+        val active = current.reports.values.filter { it.state == "QUEUED" || it.state == "RUNNING" }
+        val inFlight = if (cached == null) active.filter { it.cacheKey == cacheKey }.minByOrNull { it.createdAt } else null
+        if (cached == null && inFlight == null && active.size >= maxQueued) {
+            throw ReportFault(429, "Очередь отчётов заполнена; попробуйте позже")
         }
-        val cached = jdbc.query(
-            """select result_json, csv_key, pdf_key from report_cache
-               where cache_key=? and expires_at > current_timestamp""",
-            { rs, _ -> CacheEntry(rs.getString("result_json"), rs.getString("csv_key"), rs.getString("pdf_key")) },
-            cacheKey,
-        ).firstOrNull()
-        if (cached == null) {
-            val inFlight = jdbc.query(
-                """select * from payroll_reports
-                   where cache_key=? and status in ('QUEUED','RUNNING')
-                   order by created_at limit 1""",
-                REPORT_MAPPER,
-                cacheKey,
-            ).firstOrNull()
-            if (inFlight != null) {
-                saveIdempotencyKey(idempotencyKey, requestHash, inFlight.id)
-                return inFlight to false
-            }
-            val active = jdbc.queryForObject(
-                "select count(*) from payroll_reports where status in ('QUEUED','RUNNING')",
-                Long::class.java,
-            ) ?: 0L
-            if (active >= maxQueued) throw ReportFault(429, "Очередь отчётов заполнена; попробуйте позже")
-            jdbc.update(
-                """insert into payroll_reports
-                   (id,idempotency_key,request_hash,cache_key,source_revision,request_json,snapshot_json,status)
-                   values (?,?,?,?,?,?,?,'QUEUED')""",
-                id, idempotencyKey, requestHash, cacheKey, sourceRevision, requestJson, snapshotJson,
-            )
-            saveIdempotencyKey(idempotencyKey, requestHash, id)
-        } else {
-            jdbc.update(
-                """insert into payroll_reports
-                   (id,idempotency_key,request_hash,cache_key,source_revision,request_json,snapshot_json,status,
-                    served_from_cache,started_at,finished_at,result_json,csv_key,pdf_key)
-                   values (?,?,?,?,?,?,?,'COMPLETED',true,current_timestamp,current_timestamp,?,?,?)""",
-                id, idempotencyKey, requestHash, cacheKey, sourceRevision, requestJson, snapshotJson,
-                cached.resultJson, cached.csvKey, cached.pdfKey,
-            )
-            saveIdempotencyKey(idempotencyKey, requestHash, id)
+        val report = inFlight ?: StoredReport(
+            id, idempotencyKey, requestHash, cacheKey, sourceRevision, requestJson, snapshotJson,
+            if (cached == null) "QUEUED" else "COMPLETED", cached != null, now, 0,
+            cached?.resultJson, cached?.csvKey, cached?.pdfKey, null,
+        ).also { current.reports[id] = it }
+        current.requestKeys[idempotencyKey] = ReportRequestKey(requestHash, report.id)
+        current.cache.values.removeIf { it.expiresAt <= now }
+        current.version = UUID.randomUUID()
+        report to (cached != null)
+    }
+
+    fun claimNext(workerId: String, leaseSeconds: Int): StoredReport? = state.update { current ->
+        val now = Instant.now()
+        val expired = current.reports.values.filter {
+            it.state == "RUNNING" && requireNotNull(it.leaseUntil) <= now
         }
-        return requireNotNull(findById(id)) to (cached != null)
-    }
-
-    @Transactional
-    fun claimNext(workerId: String, leaseSeconds: Int): StoredReport? {
-        jdbc.update(
-            """update payroll_reports set status='FAILED',finished_at=current_timestamp,
-               updated_at=current_timestamp,lease_owner=null,lease_until=null,last_error='Worker lease expired'
-               where status='RUNNING' and lease_until < current_timestamp and attempts >= ?""",
-            maxAttempts,
-        )
-        val id = jdbc.query(
-            """select id from payroll_reports
-               where (status='QUEUED' and run_after <= current_timestamp)
-                  or (status='RUNNING' and lease_until < current_timestamp and attempts < ?)
-               order by created_at for update skip locked limit 1""",
-            { rs, _ -> rs.getObject("id", UUID::class.java) },
-            maxAttempts,
-        ).firstOrNull() ?: return null
-        jdbc.update(
-            """update payroll_reports
-               set status='RUNNING',lease_owner=?,lease_until=current_timestamp + (? * interval '1 second'),
-                   attempts=attempts+1,started_at=coalesce(started_at,current_timestamp),updated_at=current_timestamp
-               where id=?""",
-            workerId, leaseSeconds, id,
-        )
-        return findById(id)
-    }
-
-    @Transactional
-    fun complete(id: UUID, resultJson: String, csvKey: String, pdfKey: String) {
-        val report = findById(id) ?: throw ReportFault(404, "Отчёт не найден")
-        jdbc.update(
-            """insert into report_cache
-               (cache_key,source_revision,algorithm_version,result_json,csv_key,pdf_key,expires_at)
-               values (?,?,?, ?,?,?, current_timestamp + (? * interval '1 day'))
-               on conflict (cache_key) do update set source_revision=excluded.source_revision,
-                   algorithm_version=excluded.algorithm_version,result_json=excluded.result_json,
-                   csv_key=excluded.csv_key,pdf_key=excluded.pdf_key,created_at=current_timestamp,
-                   expires_at=excluded.expires_at""",
-            report.cacheKey, report.sourceRevision, PAYROLL_ALGORITHM_VERSION, resultJson,
-            csvKey, pdfKey, cacheDays,
-        )
-        val changed = jdbc.update(
-            """update payroll_reports set status='COMPLETED',result_json=?,csv_key=?,pdf_key=?,
-               finished_at=current_timestamp,updated_at=current_timestamp,lease_owner=null,lease_until=null,last_error=null
-               where id=? and status='RUNNING'""",
-            resultJson, csvKey, pdfKey, id,
-        )
-        check(changed == 1) { "Report $id was not in RUNNING state" }
-    }
-
-    @Transactional
-    fun fail(id: UUID, message: String) {
-        jdbc.update(
-            """update payroll_reports set
-               status=case when attempts >= ? then 'FAILED' else 'QUEUED' end,
-               run_after=case when attempts >= ? then run_after else current_timestamp + (least(attempts,30) * interval '5 seconds') end,
-               finished_at=case when attempts >= ? then current_timestamp else null end,
-               updated_at=current_timestamp,lease_owner=null,lease_until=null,last_error=?
-               where id=? and status='RUNNING'""",
-            maxAttempts, maxAttempts, maxAttempts, message.take(1000), id,
-        )
-    }
-
-    fun findById(id: UUID): StoredReport? = jdbc.query(
-        "select * from payroll_reports where id=?",
-        REPORT_MAPPER,
-        id,
-    ).firstOrNull()
-
-    private fun findByIdempotencyKey(key: String): StoredReport? = jdbc.query(
-        """select r.* from report_request_keys k
-           join payroll_reports r on r.id=k.report_id
-           where k.idempotency_key=?""",
-        REPORT_MAPPER,
-        key,
-    ).firstOrNull()
-
-    private fun saveIdempotencyKey(key: String, requestHash: String, reportId: UUID) {
-        jdbc.update(
-            "insert into report_request_keys(idempotency_key,request_hash,report_id) values (?,?,?)",
-            key, requestHash, reportId,
-        )
-    }
-
-    private data class CacheEntry(val resultJson: String, val csvKey: String, val pdfKey: String)
-
-    companion object {
-        private val REPORT_MAPPER = RowMapper<StoredReport> { rs: ResultSet, _: Int ->
-            StoredReport(
-                id = rs.getObject("id", UUID::class.java),
-                idempotencyKey = rs.getString("idempotency_key"),
-                requestHash = rs.getString("request_hash").trim(),
-                cacheKey = rs.getString("cache_key").trim(),
-                sourceRevision = rs.getLong("source_revision"),
-                requestJson = rs.getString("request_json"),
-                snapshotJson = rs.getString("snapshot_json"),
-                state = rs.getString("status"),
-                servedFromCache = rs.getBoolean("served_from_cache"),
-                createdAt = (rs.getTimestamp("created_at") ?: Timestamp.from(Instant.EPOCH)).toInstant(),
-                attempts = rs.getInt("attempts"),
-                resultJson = rs.getString("result_json"),
-                csvKey = rs.getString("csv_key"),
-                pdfKey = rs.getString("pdf_key"),
-                error = rs.getString("last_error"),
+        for (report in expired.filter { it.attempts >= maxAttempts }) {
+            current.reports[report.id] = report.copy(
+                state = "FAILED", leaseOwner = null, leaseUntil = null, error = "Worker lease expired",
             )
+            current.version = UUID.randomUUID()
+        }
+        val runnable = current.reports.values.asSequence().filter { it.state == "QUEUED" && it.runAfter <= now }
+        val retryable = expired.asSequence().filter { it.attempts < maxAttempts }
+        val next = (runnable + retryable).minByOrNull { it.createdAt } ?: return@update null
+        next.copy(
+            state = "RUNNING", attempts = next.attempts + 1,
+            leaseOwner = workerId, leaseUntil = now.plusSeconds(leaseSeconds.toLong()),
+        ).also {
+            current.reports[it.id] = it
+            current.version = UUID.randomUUID()
         }
     }
+
+    fun complete(job: StoredReport, resultJson: String, csvKey: String, pdfKey: String) {
+        state.update { current ->
+            val report = current.reports[job.id] ?: return@update
+            if (!report.ownsLease(job)) return@update
+            current.reports[job.id] = report.copy(
+                state = "COMPLETED", resultJson = resultJson, csvKey = csvKey, pdfKey = pdfKey,
+                leaseOwner = null, leaseUntil = null, error = null,
+            )
+            current.cache[report.cacheKey] = CachedReport(job.id, Instant.now().plusSeconds(cacheDays * 86400L))
+            current.version = UUID.randomUUID()
+        }
+    }
+
+    fun fail(job: StoredReport, message: String) {
+        state.update { current ->
+            val report = current.reports[job.id] ?: return@update
+            if (!report.ownsLease(job)) return@update
+            current.reports[job.id] = report.copy(
+                state = if (report.attempts >= maxAttempts) "FAILED" else "QUEUED",
+                runAfter = Instant.now().plusSeconds(report.attempts.coerceAtMost(30) * 5L),
+                leaseOwner = null, leaseUntil = null, error = message.take(1000),
+            )
+            current.version = UUID.randomUUID()
+        }
+    }
+
+    fun findById(id: UUID): StoredReport? = state.read().reports[id]
+
+    private fun existing(current: DirectoryState, key: String, hash: String): StoredReport? {
+        val request = current.requestKeys[key] ?: return null
+        if (request.requestHash != hash) {
+            throw ReportFault(409, "Idempotency-Key уже использован для другого запроса")
+        }
+        return current.reports.getValue(request.reportId)
+    }
+
+    private fun StoredReport.ownsLease(job: StoredReport): Boolean =
+        state == "RUNNING" && leaseOwner == job.leaseOwner && attempts == job.attempts &&
+            requireNotNull(leaseUntil) > Instant.now()
 }

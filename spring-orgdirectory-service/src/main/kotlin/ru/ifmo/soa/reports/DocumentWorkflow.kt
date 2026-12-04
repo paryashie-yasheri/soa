@@ -1,12 +1,7 @@
 package ru.ifmo.soa.reports
 
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Repository
-import org.springframework.transaction.annotation.Transactional
-import java.sql.ResultSet
-import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
 
@@ -36,73 +31,32 @@ data class StoredDocument(
 )
 
 @Repository
-class DocumentStore(private val jdbc: JdbcTemplate) {
-    @Transactional
-    fun submit(reportId: UUID, externalReference: String): StoredDocument {
-        jdbc.query("select id from report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
-        val report = jdbc.query(
-            "select status from payroll_reports where id=? for update",
-            { rs, _ -> rs.getString("status") },
-            reportId,
-        ).firstOrNull() ?: throw ReportFault(404, "Отчёт не найден")
-        if (report != "COMPLETED") throw ReportFault(409, "Передать в документооборот можно только готовый отчёт")
-        val id = UUID.randomUUID()
-        val inserted = jdbc.update(
-            """insert into documents(id,report_id,status,external_reference)
-               values (?,?,'SUBMITTED',?) on conflict (report_id) do nothing""",
-            id, reportId, externalReference,
-        )
-        if (inserted > 0) {
-            jdbc.update(
-                "insert into document_events(document_id,event_type,payload) values (?,? ,?)",
-                id, "SUBMITTED", "mock-1c:$externalReference",
-            )
+class DocumentStore(private val state: DirectoryStateStore) {
+    fun submit(reportId: UUID, externalReference: String): StoredDocument = state.update { current ->
+        current.documents.values.firstOrNull { it.reportId == reportId }?.let { return@update it }
+        val report = current.reports[reportId] ?: throw ReportFault(404, "Отчёт не найден")
+        if (report.state != "COMPLETED") throw ReportFault(409, "Передать в документооборот можно только готовый отчёт")
+        val now = Instant.now()
+        StoredDocument(UUID.randomUUID(), reportId, "SUBMITTED", externalReference, now, now).also {
+            save(current, it)
         }
-        return findByReportId(reportId) ?: throw IllegalStateException("Document insert disappeared")
     }
 
-    @Transactional
-    fun decide(id: UUID, decision: String): StoredDocument {
-        jdbc.query("select id from report_queue_guard where id=1 for update", { rs, _ -> rs.getInt(1) })
-        val current = jdbc.query(
-            "select * from documents where id=? for update",
-            DOCUMENT_MAPPER,
-            id,
-        ).firstOrNull() ?: throw ReportFault(404, "Документ не найден")
-        if (current.state != "SUBMITTED") throw ReportFault(409, "Решение уже зафиксировано")
-        jdbc.update(
-            "update documents set status=?,updated_at=current_timestamp where id=?",
-            decision, id,
-        )
-        jdbc.update(
-            "insert into document_events(document_id,event_type,payload) values (?,?,?)",
-            id, decision, "mock-1c:${current.externalReference}",
-        )
-        return find(id) ?: throw IllegalStateException("Document update disappeared")
+    fun decide(id: UUID, decision: String): StoredDocument = state.update { current ->
+        val document = current.documents[id] ?: throw ReportFault(404, "Документ не найден")
+        if (document.state != "SUBMITTED") throw ReportFault(409, "Решение уже зафиксировано")
+        document.copy(state = decision, updatedAt = Instant.now()).also { save(current, it) }
     }
 
-    fun find(id: UUID): StoredDocument? = jdbc.query(
-        "select * from documents where id=?",
-        DOCUMENT_MAPPER,
-        id,
-    ).firstOrNull()
+    fun find(id: UUID): StoredDocument? = state.read().documents[id]
 
-    fun findByReportId(id: UUID): StoredDocument? = jdbc.query(
-        "select * from documents where report_id=?",
-        DOCUMENT_MAPPER,
-        id,
-    ).firstOrNull()
+    fun findByReportId(id: UUID): StoredDocument? = state.read().documents.values.firstOrNull { it.reportId == id }
 
-    companion object {
-        private val DOCUMENT_MAPPER = RowMapper<StoredDocument> { rs: ResultSet, _: Int ->
-            StoredDocument(
-                id = rs.getObject("id", UUID::class.java),
-                reportId = rs.getObject("report_id", UUID::class.java),
-                state = rs.getString("status"),
-                externalReference = rs.getString("external_reference"),
-                createdAt = (rs.getTimestamp("created_at") ?: Timestamp.from(Instant.EPOCH)).toInstant(),
-                updatedAt = (rs.getTimestamp("updated_at") ?: Timestamp.from(Instant.EPOCH)).toInstant(),
-            )
-        }
+    private fun save(current: DirectoryState, document: StoredDocument) {
+        current.documents[document.id] = document
+        current.events += DocumentEvent(
+            document.id, document.state, "mock-1c:${document.externalReference}", document.updatedAt,
+        )
+        current.version = UUID.randomUUID()
     }
 }

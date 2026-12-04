@@ -20,7 +20,7 @@ cp "$ROOT/openapi/organization-service.yaml" "$ROOT/openapi/orgdirectory-service
 cp "$ROOT/wildfly/setup-wildfly.sh" "$ROOT/wildfly/configure-wildfly.sh" \
   "$ROOT/wildfly/setup-proxy.sh" "$ROOT/wildfly/install-haproxy.sh" \
   "$STAGING/release/"
-cp "$ROOT/run-lab3-caller.sh" "$ROOT/run-orgdirectory-migrations.sh" \
+cp "$ROOT/run-lab3-caller.sh" \
   "$ROOT/deploy-second-caller.sh" "$STAGING/release/"
 mkdir -p "$STAGING/release/haproxy" "$STAGING/release/swagger"
 cp "$ROOT/haproxy/helios.cfg" "$STAGING/release/haproxy/helios.cfg"

@@ -59,21 +59,24 @@ services:
       retries: 24
       start_period: 5m
 
-  rustfs:
-    image: rustfs/rustfs:1.0.7
-    command: ["/data"]
+  minio:
+    build:
+      context: ../e2e-tests/helios
+      dockerfile: Minio.Dockerfile
+    command: server /data --console-address :9001
     environment:
-      RUSTFS_ACCESS_KEY: soa-local-access
-      RUSTFS_SECRET_KEY: soa-local-secret-change-this
-      RUSTFS_ADDRESS: ":9000"
-      RUSTFS_CONSOLE_ADDRESS: ":9001"
-      RUSTFS_CONSOLE_ENABLE: "true"
-      RUSTFS_OBS_LOGGER_LEVEL: error
+      MINIO_ROOT_USER: soa-local-access
+      MINIO_ROOT_PASSWORD: soa-local-secret-change-this
     volumes:
-      - rustfs-data:/data
+      - minio-data:/data
     ports:
       - "127.0.0.1:19000:9000"
       - "127.0.0.1:19001:9001"
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, "http://127.0.0.1:9000/minio/health/live"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
 
   orgdirectory1:
     build:
@@ -86,11 +89,7 @@ services:
       CONSUL_HTTP_ADDR: http://consul:8500
       CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory1
       CONSUL_SERVICE_ADDRESS: orgdirectory1
-      ORGDIR_DB_URL: jdbc:postgresql://db:5432/soa?currentSchema=orgdirectory
-      ORGDIR_DB_SCHEMA: orgdirectory
-      ORGDIR_DB_USER: soa
-      ORGDIR_DB_PASSWORD: soa-local
-      ORGDIR_S3_ENDPOINT: http://rustfs:9000
+      ORGDIR_S3_ENDPOINT: http://minio:9000
       ORGDIR_S3_ACCESS_KEY: soa-local-access
       ORGDIR_S3_SECRET_KEY: soa-local-secret-change-this
       ORGDIR_S3_BUCKET: soa-reports
@@ -100,10 +99,8 @@ services:
         condition: service_healthy
       consul:
         condition: service_healthy
-      db:
+      minio:
         condition: service_healthy
-      rustfs:
-        condition: service_started
     ports:
       - "127.0.0.1:61813:8080"
     healthcheck:
@@ -126,11 +123,7 @@ services:
       CONSUL_HTTP_ADDR: http://consul:8500
       CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory2
       CONSUL_SERVICE_ADDRESS: orgdirectory2
-      ORGDIR_DB_URL: jdbc:postgresql://db:5432/soa?currentSchema=orgdirectory
-      ORGDIR_DB_SCHEMA: orgdirectory
-      ORGDIR_DB_USER: soa
-      ORGDIR_DB_PASSWORD: soa-local
-      ORGDIR_S3_ENDPOINT: http://rustfs:9000
+      ORGDIR_S3_ENDPOINT: http://minio:9000
       ORGDIR_S3_ACCESS_KEY: soa-local-access
       ORGDIR_S3_SECRET_KEY: soa-local-secret-change-this
       ORGDIR_S3_BUCKET: soa-reports
@@ -140,10 +133,8 @@ services:
         condition: service_healthy
       consul:
         condition: service_healthy
-      db:
+      minio:
         condition: service_healthy
-      rustfs:
-        condition: service_started
     ports:
       - "127.0.0.1:61814:8080"
     healthcheck:
@@ -176,5 +167,5 @@ services:
 
 volumes:
   soa-db-data:
-  rustfs-data:
+  minio-data:
 

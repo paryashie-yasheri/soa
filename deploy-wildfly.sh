@@ -71,20 +71,16 @@ rsync --progress -t --checksum -- "$ROOT/swagger/build.sh" "$HOST:$REMOTE_DIR/sw
 rsync --progress -t --checksum -- "$ROOT/consul/helios.hcl" "$HOST:$REMOTE_DIR/consul/helios-template.hcl"
 rsync --progress -t --checksum -- "$ROOT/haproxy/helios.cfg" "$HOST:$REMOTE_DIR/haproxy/helios.cfg"
 rsync --progress -t --checksum -- "$ROOT/run-lab3-caller.sh" "$HOST:$REMOTE_DIR/run-lab3-caller.sh"
-rsync --progress -t --checksum -- "$ROOT/run-orgdirectory-migrations.sh" "$HOST:$REMOTE_DIR/run-orgdirectory-migrations.sh"
 rsync --progress -t --checksum -- "$ROOT/openapi/organization-service.yaml" "$ROOT/openapi/orgdirectory-service.yaml" "$HOST:$REMOTE_DIR/openapi/"
 
 echo "==> Starting the user-local S3 service"
 ssh "$HOST" "DIR='$REMOTE_DIR' bash '$REMOTE_DIR/start-minio.sh'"
 
-echo "==> Applying OrgDirectory migrations in the primary account schema"
-ssh "$HOST" "cd '$REMOTE_DIR' && bash run-orgdirectory-migrations.sh"
-
 echo "==> Installing user-local HAProxy if it is missing"
 ssh "$HOST" "cd '$REMOTE_DIR' && if [ ! -x \$HOME/.local/bin/haproxy ]; then bash install-haproxy.sh; else echo 'Reusing user-local HAProxy'; fi"
 
 echo "==> Installing and starting WildFly on $HOST"
-ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' '$REMOTE_DIR/run-orgdirectory-migrations.sh' && SOA_CONSUL_STATIC_CATALOG=true DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' '$REMOTE_DIR/setup-wildfly.sh'"
+ssh "$HOST" "chmod +x '$REMOTE_DIR/configure-wildfly.sh' '$REMOTE_DIR/setup-wildfly.sh' '$REMOTE_DIR/run-lab3-caller.sh' && SOA_CONSUL_STATIC_CATALOG=true DIR='$REMOTE_DIR' WILDFLY_HOME='$WILDFLY_HOME' WILDFLY_VERSION='$WILDFLY_VERSION' SOA_HTTP_PORT='$SOA_HTTP_PORT' SOA_HTTPS_PORT='$SOA_HTTPS_PORT' SOA_HTTPS_REDIRECT_PORT='$SOA_HTTPS_REDIRECT_PORT' SOA_PUBLIC_HOST='$SOA_PUBLIC_HOST' '$REMOTE_DIR/setup-wildfly.sh'"
 
 echo "==> Deploying the second caller to $SECOND_HOST"
 "$ROOT/deploy-second-caller.sh"

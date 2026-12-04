@@ -6,9 +6,9 @@ Start Docker, then run from the repository root:
 ./gradlew e2eTest
 ```
 
-The E2E task builds the complete Lab 3 Compose stack from `wildfly/compose.yaml`: PostgreSQL, WildFly, Consul, two Spring Boot replicas, HAProxy, and RustFS. `WildFlyStackE2ETest` talks to the real services over HTTPS and JDBC. It checks the previous organization/catalog XML API, CRUD and validation, the batched employee-count filter, internal token authorization, payroll snapshot, async report queue, idempotency, cache invalidation by source revision, CSV/PDF reads from S3, mock document decisions, Swagger/OpenAPI, CORS, and plaintext HTTP rejection.
+The E2E task builds the complete Lab 3 Compose stack from `wildfly/compose.yaml`: PostgreSQL, WildFly, Consul, two Spring Boot replicas, HAProxy, and MinIO. `WildFlyStackE2ETest` talks to the real services over HTTPS and JDBC. It checks the previous organization/catalog XML API, CRUD and validation, the batched employee-count filter, internal token authorization, payroll snapshot, async report queue, idempotency, cache invalidation by source revision, CSV/PDF reads from S3, mock document decisions, Swagger/OpenAPI, CORS, and plaintext HTTP rejection.
 
-The test task runs one fork and stops the Compose stack after execution, including on failure. Named PostgreSQL and RustFS volumes are preserved. `./gradlew lab3StackReset` explicitly deletes those local volumes and all their data. Do not run multiple branch stacks at once: Compose uses the stable project name `soa-lab3` and shared host ports.
+The test task runs one fork and stops the Compose stack after execution, including on failure. Named PostgreSQL and MinIO volumes are preserved. `./gradlew lab3StackReset` explicitly deletes those local volumes and all their data. Do not run multiple branch stacks at once: Compose uses the stable project name `soa-lab3` and shared host ports.
 
 The test report is in `e2e-tests/build/reports/tests/test`.
 
@@ -33,17 +33,17 @@ The Swagger helper `scripts/swagger_examples.cjs` opens “Try it out” in a br
 
 This suite starts a fresh Compose project on one private Docker network with no
 published ports. WildFly, both Spring replicas, HAProxy, both Consul agents and MinIO share
-a network namespace to reproduce Helios loopback. PostgreSQL provides two local
-account logins and default schemas. The stack uses the Helios gateway template,
-unified gateway launcher, and Spring migration script. The client trusts the
+a network namespace to reproduce Helios loopback. PostgreSQL provides the
+primary account login and default schema for WildFly. The stack uses the
+Helios gateway template and unified gateway launcher. The client trusts the
 generated local test certificate. The MinIO image builds the community source
 tag corresponding to the FreeBSD binary observed on Helios. The stack also
 uses the observed HAProxy and Consul releases and Java 21 for the callers.
 
 The suite tests the public XML operations through the gateway, legacy HTTP
 redirect and TLS passthrough, Consul discovery and replica exclusion/recovery,
-report affinity and schema isolation, and the MinIO download and document
-workflow. It also checks that both HAProxy listeners use WildFly's SRV record
+concurrent submissions to both replicas, shared state during caller failover,
+and the MinIO download and document workflow. It also checks that both HAProxy listeners use WildFly's SRV record
 and its direct fallback, and that Spring uses the Consul HTTP API to discover
 MinIO before falling back to the configured endpoint. Two outage cases stop
 one Consul agent at a time and restart HAProxy and both callers. Each case

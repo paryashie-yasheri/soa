@@ -157,14 +157,14 @@ class PayrollReportWorker(
             val request = json.readValue(job.requestJson, PayrollForecastRequest::class.java)
             val snapshot = json.readValue(job.snapshotJson, DirectoryPayrollSnapshot::class.java)
             val result = engine.forecast(snapshot, request)
-            val csvKey = "reports/${job.id}/report.csv"
-            val pdfKey = "reports/${job.id}/report.pdf"
+            val csvKey = "reports/${job.id}/${job.attempts}/report.csv"
+            val pdfKey = "reports/${job.id}/${job.attempts}/report.pdf"
             storage.put(csvKey, engine.csv(result), "text/csv; charset=utf-8")
             storage.put(pdfKey, engine.pdf(result), "application/pdf")
-            store.complete(job.id, json.writeValueAsString(result), csvKey, pdfKey)
+            store.complete(job, json.writeValueAsString(result), csvKey, pdfKey)
         } catch (failure: Exception) {
             logger.warn("Payroll report {} failed on attempt {} ({})", job.id, job.attempts, failure.javaClass.simpleName)
-            store.fail(job.id, failure.javaClass.simpleName.ifBlank { "ReportProcessingFailure" })
+            store.fail(job, failure.javaClass.simpleName.ifBlank { "ReportProcessingFailure" })
         }
     }
 }

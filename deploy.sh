@@ -28,11 +28,11 @@ ssh "$SECOND_HOST" true
 
 echo "==> Checking private OrgDirectory configuration"
 if ! ssh "$HOST" "test -r '$REMOTE_DIR/.orgdirectory.env'"; then
-  echo "Missing $HOST:$REMOTE_DIR/.orgdirectory.env; create it from the template with this account's DB credentials and shared S3/Consul settings, then chmod 600" >&2
+  echo "Missing $HOST:$REMOTE_DIR/.orgdirectory.env; create it from the template with shared MinIO and Consul settings, then chmod 600" >&2
   exit 1
 fi
 if ! ssh "$SECOND_HOST" "test -r '$SECOND_DIR/.orgdirectory.env'"; then
-  echo "Missing $SECOND_HOST:$SECOND_DIR/.orgdirectory.env; create it from the template with this account's DB credentials and shared S3/Consul settings, then chmod 600" >&2
+  echo "Missing $SECOND_HOST:$SECOND_DIR/.orgdirectory.env; create it from the template with shared MinIO and Consul settings, then chmod 600" >&2
   exit 1
 fi
 

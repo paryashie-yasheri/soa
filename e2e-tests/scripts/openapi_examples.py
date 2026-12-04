@@ -247,7 +247,6 @@ live_documents()
 # Exercise every operation added for the Lab 3 report and document workflow.
 # Keep the Monte Carlo job small; the E2E suite covers its upper load bound.
 reset()
-sql('TRUNCATE orgdirectory.document_events, orgdirectory.documents, orgdirectory.report_request_keys, orgdirectory.payroll_reports, orgdirectory.report_cache RESTART IDENTITY CASCADE')
 organization = create('Payroll example', '100000')
 organization_id = organization.attrib['id']
 request('POST', f'/organizations/{organization_id}/employees', EMP_XML, 201)

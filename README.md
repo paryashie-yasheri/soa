@@ -106,9 +106,9 @@ public enum OrganizationType {
 
 # Lab 3 redesign — variant 67332
 
-Lab 3 keeps the previous XML APIs and adds a bounded payroll report workflow to OrgDirectory. The redesign removes the per-organization employee request loop, snapshots payroll data in one upstream query, queues CPU-heavy scenario calculations, caches results by source revision, and stores private PDF/CSV objects in S3-compatible storage. A PostgreSQL-backed mock 1C adapter demonstrates document submission and a single approval/rejection decision.
+Lab 3 keeps the previous XML APIs and adds a bounded payroll report workflow to OrgDirectory. The redesign removes the per-organization employee request loop, snapshots payroll data in one upstream query, queues CPU-heavy scenario calculations, caches results by source revision, and stores private PDF/CSV objects in S3-compatible storage. A mock 1C adapter backed by MinIO demonstrates document submission and a single approval/rejection decision.
 
-The local full stack is in `wildfly/compose.yaml`: WildFly, Consul, PostgreSQL, two Spring Boot replicas, HAProxy and RustFS. The Spring instances share the same report queue/cache database and S3 bucket. `lab3StackDown` and test cleanup stop containers but preserve named volumes; `lab3StackReset` removes both volumes and all local test data.
+The local full stack is in `wildfly/compose.yaml`: WildFly, Consul, PostgreSQL, two Spring Boot replicas, HAProxy and MinIO. The Spring replicas share one private MinIO bucket for the report queue, cache, idempotency keys, documents, and report files. `lab3StackDown` and test cleanup stop containers but preserve named volumes; `lab3StackReset` removes both volumes and all local test data.
 
 ```bash
 ./gradlew lab3Bundle
@@ -123,7 +123,7 @@ The user interface includes a payroll scenario form, async status polling, CSV/P
 
 CI builds and tests each push and pull request. Run the local verification commands separately from deployment. With SSH aliases `helios` and `helios2` configured, `./deploy.sh` builds the release, deploys to both accounts, then runs the live OpenAPI smoke checks over SSH and checks both Consul catalogs. Server TLS keys, database passwords and `.orgdirectory.env` stay on the servers. See the [redesign and deployment guide](docs/lab3-redesign.md) for prerequisites.
 
-The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. WildFly and each Spring process use their PostgreSQL login's default schema. Each Spring replica has its own report queue and cache, and HAProxy uses source affinity to keep a client's report flow on one replica. Both accounts use the same MinIO endpoint and have independent Consul agents with the same service definitions and health checks. Local Compose uses RustFS.
+The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. WildFly stores organization and employee data in PostgreSQL. Both Spring replicas share the MinIO bucket and HAProxy can route a report flow to either replica. The accounts run independent Consul agents with the same service definitions and health checks. See the [migration instructions](docs/lab3-redesign.md#migrating-existing-orgdirectory-state) before switching an existing installation.
 
 Useful commands:
 

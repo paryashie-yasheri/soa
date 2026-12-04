@@ -3,7 +3,6 @@ package ru.ifmo.soa.reports
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.annotation.PostConstruct
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Component
@@ -33,7 +32,6 @@ interface ObjectStorage {
 }
 
 @Configuration
-@ConditionalOnProperty(name = ["reports.s3.enabled"], havingValue = "true", matchIfMissing = true)
 class S3Configuration {
     @Bean(initMethod = "start", destroyMethod = "close")
     internal fun minioEndpoints(
@@ -67,7 +65,6 @@ class S3Configuration {
 }
 
 @Component
-@ConditionalOnProperty(name = ["reports.s3.enabled"], havingValue = "true", matchIfMissing = true)
 class S3ObjectStorage(
     private val s3: S3Client,
     @Value("\${ORGDIR_S3_BUCKET:soa-reports}") private val bucket: String,
@@ -131,15 +128,4 @@ class S3ObjectStorage(
             s3.headBucket(HeadBucketRequest.builder().bucket(bucket).build())
         }
     }
-}
-
-@Component
-@ConditionalOnProperty(name = ["reports.s3.enabled"], havingValue = "false")
-class DisabledObjectStorage : ObjectStorage {
-    override fun put(key: String, bytes: ByteArray, contentType: String): Unit =
-        error("Object storage is disabled in this process")
-
-    override fun get(key: String): StoredFile = error("Object storage is disabled in this process")
-
-    override fun check(): Unit = error("Object storage is disabled in this process")
 }

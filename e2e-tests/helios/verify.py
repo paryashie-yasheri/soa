@@ -1,4 +1,5 @@
-"""Exercise the Helios gateway, discovery, schemas, and report workflow."""
+"""Exercise the Helios gateway, discovery, shared state, and report workflow."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import shutil
@@ -93,6 +94,8 @@ def verify_consul_outage(failed, survivor):
         gateway("/organizations")
 
     eventually("fresh discovery through the surviving agent", ready, timeout=120)
+    report = submit("helios-shared-state")
+    assert ET.fromstring(gateway(report)[0]).findtext("state") == "COMPLETED"
 
     # A fresh catalog change must reach both HTTP watchers. A cached/static
     # Organization Service address would continue serving this route.
@@ -107,9 +110,16 @@ def verify_consul_outage(failed, survivor):
 
 
 
-def submit(key):
-    data, headers = gateway(f"{REPORTS}/payroll-forecast", 202, method="POST", body=SCENARIO,
-                            headers={"Idempotency-Key": key})
+def submit(key, port=None):
+    if port is None:
+        send = gateway
+        prefix = REPORTS
+    else:
+        def send(path, status, **kwargs):
+            return request(port, path, status, **kwargs)
+        prefix = REPORTS.removeprefix("/orgdirectory")
+    data, headers = send(f"{prefix}/payroll-forecast", 202, method="POST", body=SCENARIO,
+                         headers={"Idempotency-Key": key})
     report = ET.fromstring(data)
     path = f"{REPORTS}/{report.findtext('id')}"
     assert headers["Location"] == path, headers
@@ -208,13 +218,16 @@ def verify():
     assert b"Helios E2E" in gateway("/orgdirectory/filter/employees/1/1")[0]
 
     print("Submitting, polling, downloading and approving a report through the gateway")
-    report = submit("helios-affinity")
-    assert submit("helios-affinity") == report
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = executor.map(lambda port: submit("helios-shared-state", port), CALLERS.values())
+    assert first == second, (first, second)
+    report = first
+    assert submit("helios-shared-state") == report
 
     await_report(report)
     assert gateway(f"{report}/file?format=csv")[0].startswith(b"record_type,source_revision,")
     assert gateway(f"{report}/file?format=pdf")[0].startswith(b"%PDF-")
-    request(61823, f"/soa-reports/reports/{report.rsplit('/', 1)[-1]}/report.pdf", 403)
+    request(61823, f"/soa-reports/reports/{report.rsplit('/', 1)[-1]}/1/report.pdf", 403)
     document = ET.fromstring(gateway(f"{report}/documents", method="POST")[0])
     assert document.findtext("state") == "SUBMITTED"
     document_path = f"{REPORTS}/documents/{document.findtext('id')}"
@@ -224,43 +237,24 @@ def verify():
     assert approved.findtext("state") == "APPROVED"
     gateway(decision, 409, method="POST", body="<decision>REJECTED</decision>")
 
-    print("Checking schema isolation and Consul-driven failover and recovery")
+    print("Checking shared state and Consul-driven failover and recovery")
     direct_path = report.removeprefix("/orgdirectory")
-    owners = []
-    for service_id, port in CALLERS.items():
+    for port in CALLERS.values():
+        assert ET.fromstring(request(port, direct_path)[0]).findtext("state") == "COMPLETED"
+        assert ET.fromstring(request(port, document_path.removeprefix("/orgdirectory"))[0]).findtext("state") == "APPROVED"
+
+    for caller in CALLERS:
+        remaining = {service_id: port for service_id, port in CALLERS.items() if service_id != caller}
+        maintenance(caller, True)
         try:
-            request(port, direct_path, 404)
-        except AssertionError:
-            request(port, direct_path)
-            owners.append(service_id)
-    assert len(owners) == 1, owners
-    owner = owners[0]
-    other = {service_id: port for service_id, port in CALLERS.items() if service_id != owner}
-
-    maintenance(owner, True)
-    try:
-        eventually("the remaining passing caller", lambda: expect_callers(other))
-        eventually("HAProxy routing to the other schema", lambda: gateway(report, 404))
-        other_report = submit("helios-affinity")
-        assert other_report != report, "The same idempotency key must be isolated by account"
-        await_report(other_report)
-        assert gateway(f"{other_report}/file?format=pdf")[0].startswith(b"%PDF-")
-        eventually("the original caller's direct readiness", lambda: request(CALLERS[owner], "/health"))
-    finally:
-        maintenance(owner, False)
-
-    eventually("both callers rejoining Consul", lambda: expect_callers(CALLERS))
-    # Force the restored caller to serve the request, independent of slot order
-    # or which backend source affinity selects when both are available.
-    other_id = next(iter(other))
-    maintenance(other_id, True)
-    try:
-        eventually("the restored caller passing", lambda: expect_callers({owner: CALLERS[owner]}))
-        eventually("HAProxy routing to the restored caller", lambda: gateway(report))
-        gateway(other_report, 404)
-    finally:
-        maintenance(other_id, False)
-    eventually("both callers passing after recovery", lambda: expect_callers(CALLERS))
+            eventually("the remaining passing caller", lambda: expect_callers(remaining))
+            eventually("the existing report through the gateway", lambda: gateway(report))
+            assert submit("helios-shared-state") == report
+            assert gateway(f"{report}/file?format=pdf")[0].startswith(b"%PDF-")
+            assert ET.fromstring(gateway(document_path)[0]).findtext("state") == "APPROVED"
+        finally:
+            maintenance(caller, False)
+        eventually("both callers rejoining Consul", lambda: expect_callers(CALLERS))
     gateway(f"{org}/employees/{employee_id}", 204, method="DELETE")
     gateway(org, 204, method="DELETE")
     gateway(org, 404)

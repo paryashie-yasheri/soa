@@ -4,7 +4,6 @@ x-caller-env: &caller-env
   ORGANIZATION_INTERNAL_TOKEN: helios-e2e-internal-token
   CONSUL_HTTP_ADDR: http://127.0.0.1:61818,http://127.0.0.1:61825
   CONSUL_SERVICE_ADDRESS: 127.0.0.1
-  ORGDIR_DB_URL: jdbc:postgresql://db:5432/studs
   ORGDIR_S3_ENDPOINT: http://127.0.0.1:61823
   ORGDIR_S3_CONSUL_SERVICE: soa-minio
   ORGDIR_S3_ACCESS_KEY: helios-e2e-storage
@@ -21,18 +20,9 @@ x-caller: &caller
     args:
       JRE_VERSION: 21
   network_mode: service:loopback
-  volumes:
-    - ../../run-orgdirectory-migrations.sh:/migration.sh:ro
-  entrypoint: [bash, -ec]
-  command:
-    - |
-      export ORGDIR_CONFIG_FILE="$$(mktemp)" JAR=/app/app.jar
-      bash /migration.sh
-      exec java -Xms32m -Xmx256m -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=48m \
-      -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -jar /app/app.jar
+  entrypoint: [java, -Xms32m, -Xmx256m, -XX:CompressedClassSpaceSize=32m, -XX:ReservedCodeCacheSize=48m,
+    -XX:ActiveProcessorCount=2, -XX:+UseSerialGC, -jar, /app/app.jar]
   depends_on:
-    db:
-      condition: service_healthy
     consul:
       condition: service_healthy
     wildfly:
@@ -88,7 +78,7 @@ services:
     volumes:
       - ./init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
     healthcheck:
-      test: [CMD-SHELL, "PGPASSWORD=helios-e2e-secondary psql -h 127.0.0.1 -U s408614 -d studs -tAc 'SELECT current_schema()' | grep -qx s408614"]
+      test: [CMD-SHELL, "PGPASSWORD=helios-e2e-primary psql -h 127.0.0.1 -U s389491 -d studs -tAc 'SELECT current_schema()' | grep -qx s389491"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -156,8 +146,6 @@ services:
       ORGDIR_S3_ENDPOINT: http://127.0.0.1:1
       SERVER_PORT: 61816
       CONSUL_SERVICE_ID: soa-orgdirectory-1
-      ORGDIR_DB_USER: s389491
-      ORGDIR_DB_PASSWORD: helios-e2e-primary
 
   caller2:
     <<: *caller
@@ -166,8 +154,6 @@ services:
       CONSUL_HTTP_ADDR: http://127.0.0.1:61825,http://127.0.0.1:61818
       SERVER_PORT: 61817
       CONSUL_SERVICE_ID: soa-orgdirectory-2
-      ORGDIR_DB_USER: s408614
-      ORGDIR_DB_PASSWORD: helios-e2e-secondary
 
   gateway:
     image: haproxy:3.4.7

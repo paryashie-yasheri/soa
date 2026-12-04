@@ -54,7 +54,6 @@ jobs:
           docker pull quay.io/wildfly/wildfly:35.0.1.Final-jdk21
           docker pull postgres:16-alpine
           docker pull hashicorp/consul:1.20
-          docker pull rustfs/rustfs:1.0.7
           docker pull haproxy:3.1-alpine
 
       - name: Build, tests and OpenAPI examples

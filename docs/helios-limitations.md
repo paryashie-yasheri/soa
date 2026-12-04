@@ -5,13 +5,9 @@ FreeBSD host. They share loopback and the TCP/UDP port space. The primary
 account runs WildFly, MinIO, HAProxy, the first Spring replica and the
 primary Consul agent. The secondary account runs the second Spring replica
 and the secondary Consul agent.
-The replicas share PostgreSQL and MinIO. Each replica's queue, cache and
-report metadata live in its own PostgreSQL schema. HAProxy uses source-IP affinity
-to keep a client's report flow on the owning replica. Each caller's catalog entry has
+The replicas share the queue, cache, report metadata and documents in MinIO. WildFly uses PostgreSQL. Each caller's catalog entry has
 a replica-specific tag, so its Consul SRV record maps to a stable HAProxy slot.
-The deployment waits for both slots before declaring the gateway ready. If that replica leaves
-the pool, the other replica can serve new reports and returns 404 for report
-IDs it does not own.
+The deployment waits for both slots before declaring the gateway ready. If a replica leaves the pool, the remaining replica can serve existing and new reports.
 
 One HAProxy process serves the HTTPS gateway on `61815` and the optional legacy listener. The legacy listener on `61811`
 redirects HTTP to the gateway and passes TLS through to WildFly on
@@ -58,7 +54,7 @@ Build MinIO on a local Docker host. The stripped FreeBSD binary is about
 
 On both accounts, plain `java -version` failed while trying to reserve about
 29 GiB of heap. Java 21 started on both with the caller's bounded JVM flags.
-The caller and migration launcher default to a 256 MiB maximum Java heap.
+The caller defaults to a 256 MiB maximum Java heap.
 WildFly defaults to 384 MiB. JVM flags also bound the code cache and
 compressed class space and expose two processors. The deployment also bounds
 `keytool` to a 96 MiB Java heap so it can read and preserve the existing TLS
