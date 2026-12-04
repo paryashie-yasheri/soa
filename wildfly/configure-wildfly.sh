@@ -16,6 +16,7 @@ SOA_HTTPS_PORT="${SOA_HTTPS_PORT:-61811}"
 SOA_HTTPS_REDIRECT_PORT="${SOA_HTTPS_REDIRECT_PORT:-$SOA_HTTPS_PORT}"
 SOA_PUBLIC_HOST="${SOA_PUBLIC_HOST:-helios.cs.ifmo.ru}"
 SOA_KEYSTORE_PASSWORD="${SOA_KEYSTORE_PASSWORD:-changeit}"
+SOA_TRUSTSTORE_PASSWORD="${SOA_TRUSTSTORE_PASSWORD:-changeit}"
 SOA_JDBC_URL="${SOA_JDBC_URL:?SOA_JDBC_URL is required}"
 SOA_DB_USER="${SOA_DB_USER:?SOA_DB_USER is required}"
 SOA_DB_PASSWORD="${SOA_DB_PASSWORD:?SOA_DB_PASSWORD is required}"
@@ -25,7 +26,7 @@ SOA_CONSUL_URL="${SOA_CONSUL_URL:-http://127.0.0.1:8500}"
 SOA_CONSUL_SERVICE_ADDRESS="${SOA_CONSUL_SERVICE_ADDRESS:-127.0.0.1}"
 SOA_CONSUL_SERVICE_PORT="${SOA_CONSUL_SERVICE_PORT:-$SOA_HTTPS_PORT}"
 
-export SOA_JDBC_URL SOA_DB_USER SOA_DB_PASSWORD SOA_KEYSTORE_PASSWORD SOA_ORGANIZATION_URL
+export SOA_JDBC_URL SOA_DB_USER SOA_DB_PASSWORD SOA_KEYSTORE_PASSWORD SOA_TRUSTSTORE_PASSWORD SOA_ORGANIZATION_URL
 export SOA_EJB_POOL_SIZE SOA_CONSUL_URL SOA_CONSUL_SERVICE_ADDRESS SOA_CONSUL_SERVICE_PORT
 
 # Shared hosts often cap the account's address space, while the JVM would otherwise size its
@@ -66,7 +67,7 @@ $(cat "$WORK/remoting.cli")
 # Elytron TLS material (self-signed server certificate plus its own trust store).
 /subsystem=elytron/key-store=soaKeystore:add(path=soa-server.p12, relative-to=jboss.server.config.dir, type=PKCS12, credential-reference={clear-text=\${env.SOA_KEYSTORE_PASSWORD}})
 /subsystem=elytron/key-manager=soaKeyManager:add(key-store=soaKeystore, credential-reference={clear-text=\${env.SOA_KEYSTORE_PASSWORD}})
-/subsystem=elytron/key-store=soaTruststore:add(path=soa-truststore.p12, relative-to=jboss.server.config.dir, type=PKCS12, credential-reference={clear-text=\${env.SOA_KEYSTORE_PASSWORD}})
+/subsystem=elytron/key-store=soaTruststore:add(path=soa-truststore.p12, relative-to=jboss.server.config.dir, type=PKCS12, credential-reference={clear-text=\${env.SOA_TRUSTSTORE_PASSWORD}})
 /subsystem=elytron/trust-manager=soaTrustManager:add(key-store=soaTruststore)
 /subsystem=elytron/server-ssl-context=soaSsl:add(key-manager=soaKeyManager, trust-manager=soaTrustManager, protocols=["TLSv1.2","TLSv1.3"])
 /subsystem=undertow/server=default-server/https-listener=https:write-attribute(name=ssl-context, value=soaSsl)
@@ -83,6 +84,18 @@ $(cat "$WORK/remoting.cli")
 
 stop-embedded-server
 CLI_EOF
+
+legacy_commands=""
+if [[ "${SOA_DISABLE_LEGACY_DEPLOYMENTS:-false}" == true ]]; then
+  for archive in ROOT.war orgdirectory.war; do
+    legacy_commands+="$(cat <<CLI_EOF
+if (result == true) of /deployment=$archive:read-attribute(name=enabled)
+  /deployment=$archive:undeploy()
+end-if
+CLI_EOF
+)"$'\n'
+  done
+fi
 
 cat > "$WORK/update.cli" <<CLI_EOF
 embed-server --server-config=standalone.xml --std-out=echo
@@ -135,6 +148,7 @@ if (outcome != success) of /system-property=soa.consul.service.port:read-resourc
 else
   /system-property=soa.consul.service.port:write-attribute(name=value, value="\${env.SOA_CONSUL_SERVICE_PORT}")
 end-if
+${legacy_commands}
 stop-embedded-server
 CLI_EOF
 

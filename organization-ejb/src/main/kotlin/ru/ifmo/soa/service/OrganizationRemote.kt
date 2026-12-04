@@ -21,6 +21,8 @@ interface OrganizationRemote {
     fun groupedByName(): Map<String, Int>
     fun countTurnoverBelow(value: Int): Long
     fun uniqueTurnovers(): List<Int?>
+    fun filterByEmployeeCount(minimum: Int, maximum: Int, page: Int, size: Int): OrganizationPage
+    fun payrollSnapshot(): PayrollSnapshot
     fun employees(organizationId: Int): List<Employee>
     fun addEmployee(organizationId: Int, input: EmployeeInput): Employee
     fun deleteEmployee(organizationId: Int, employeeId: Int)

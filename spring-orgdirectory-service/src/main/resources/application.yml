@@ -4,3 +4,21 @@ server:
 spring:
   application:
     name: soa-orgdirectory
+  jackson:
+    default-property-inclusion: non_null
+organization:
+  service:
+    url: ${ORGANIZATION_SERVICE_URL:https://localhost:61811}
+  consul:
+    url: ${CONSUL_HTTP_ADDR:http://localhost:8500}
+  internal:
+    token: ${ORGANIZATION_INTERNAL_TOKEN:}
+reports:
+  worker:
+    enabled: ${REPORT_WORKER_ENABLED:true}
+    lease-seconds: ${REPORT_LEASE_SECONDS:300}
+    poll-interval-ms: ${REPORT_POLL_INTERVAL_MS:1000}
+    max-queued: ${REPORT_MAX_QUEUED:100}
+    max-attempts: ${REPORT_MAX_ATTEMPTS:3}
+  algorithm-version: monte-carlo-payroll-v1
+  cache-days: ${REPORT_CACHE_DAYS:90}

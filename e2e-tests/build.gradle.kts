@@ -24,9 +24,9 @@ val stackUp = tasks.register<Exec>("stackUp") {
 
 val stackDown = tasks.register<Exec>("stackDown") {
     group = "verification"
-    description = "Stops the WildFly verification stack."
+    description = "Stops the verification containers and preserves named data volumes."
     workingDir = rootProject.projectDir
-    commandLine("docker", "compose", "-f", composeFile, "down", "-v")
+    commandLine("docker", "compose", "-f", composeFile, "down")
 }
 
 tasks.test {
@@ -46,4 +46,15 @@ tasks.register<Exec>("openapiExamples") {
     finalizedBy(stackDown)
     workingDir = rootProject.projectDir
     commandLine("python3", "e2e-tests/scripts/openapi_examples.py")
+}
+
+stackDown.configure { mustRunAfter("test", "openapiExamples") }
+
+tasks.register<Exec>("heliosE2e") {
+    group = "verification"
+    description = "Verifies the Helios deployment topology in an isolated Docker Compose network."
+    dependsOn(":lab3Bundle", ":generateTls", ":copyPostgresDriver")
+    mustRunAfter(stackDown)
+    workingDir = rootProject.projectDir
+    commandLine("bash", "e2e-tests/helios/run.sh")
 }

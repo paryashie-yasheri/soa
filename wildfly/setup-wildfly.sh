@@ -29,17 +29,42 @@ SOA_PROXY_PORT="${SOA_PROXY_PORT:-}"
 SOA_BIND_ADDRESS="${SOA_BIND_ADDRESS:-0.0.0.0}"
 if [[ -n "$SOA_PROXY_PORT" ]]; then
   SOA_BIND_ADDRESS=127.0.0.1
-  DIR="$DIR" bash "$DIR/setup-proxy.sh" check
 fi
 SOA_KEYSTORE_PASSWORD="${SOA_KEYSTORE_PASSWORD:-changeit}"
+SOA_TRUSTSTORE_PASSWORD="${SOA_TRUSTSTORE_PASSWORD:-$SOA_KEYSTORE_PASSWORD}"
 SOA_EJB_POOL_SIZE="${SOA_EJB_POOL_SIZE:-20}"
-SOA_CONSUL_URL="${SOA_CONSUL_URL:-http://127.0.0.1:8500}"
+SOA_CONSUL_STATIC_CATALOG="${SOA_CONSUL_STATIC_CATALOG:-false}"
+SOA_CONSUL_URL="${SOA_CONSUL_URL:-http://127.0.0.1:61818}"
 SOA_CONSUL_SERVICE_ADDRESS="${SOA_CONSUL_SERVICE_ADDRESS:-127.0.0.1}"
 SOA_CONSUL_SERVICE_PORT="${SOA_CONSUL_SERVICE_PORT:-$SOA_HTTPS_PORT}"
-SCHEMA="${SCHEMA:-s389491}"
+SOA_INTERNAL_API_TOKEN="${SOA_INTERNAL_API_TOKEN:-}"
 PGPASS_FILE="${PGPASS_FILE:-$HOME/.pgpass}"
 
 log() { printf '==> %s\n' "$*"; }
+
+if [[ "$SOA_CONSUL_STATIC_CATALOG" == true ]]; then
+  SOA_CONSUL_URL=http://127.0.0.1:61818
+  minio_address="$(
+    minio_env="${MINIO_ENV_FILE:-$DIR/.minio.env}"
+    if [[ -r "$minio_env" ]]; then source "$minio_env"; fi
+    printf '%s' "${MINIO_ADDRESS:-127.0.0.1:61823}"
+  )"
+  if [[ ! "$minio_address" =~ ^([a-zA-Z0-9.-]+):([1-9][0-9]{0,4})$ ]]; then
+    echo "Expected MINIO_ADDRESS to contain a hostname or IPv4 address and port" >&2
+    exit 1
+  fi
+  minio_host="${BASH_REMATCH[1]}"
+  minio_port="${BASH_REMATCH[2]}"
+  if [[ ! "$SOA_CONSUL_SERVICE_ADDRESS" =~ ^[a-zA-Z0-9.-]+$ ||
+        ! "$SOA_CONSUL_SERVICE_PORT" =~ ^[1-9][0-9]{0,4}$ ]]; then
+    echo "Expected a hostname or IPv4 address and a numeric WildFly service port" >&2
+    exit 1
+  fi
+  sed -e "/id = \"soa-organizations\"/,/^}/ { s/127\\.0\\.0\\.1/$SOA_CONSUL_SERVICE_ADDRESS/g; s/61813/$SOA_CONSUL_SERVICE_PORT/g; }" \
+      -e "/id = \"soa-minio\"/,/^}/ { s/127\\.0\\.0\\.1/$minio_host/g; s/61823/$minio_port/g; }" \
+      "$DIR/consul/helios-template.hcl" > "$DIR/consul/helios.hcl.tmp"
+  mv "$DIR/consul/helios.hcl.tmp" "$DIR/consul/helios.hcl"
+fi
 
 # An existing agent takes precedence. For the default loopback endpoint,
 # start a private lab agent when the host has the Consul binary installed.
@@ -58,14 +83,8 @@ if ! consul_ready 2>/dev/null; then
   SOA_CONSUL_URL=http://127.0.0.1:61818
   if ! consul_ready 2>/dev/null; then
   log "Starting a loopback Consul agent for Lab 3"
-  GOMAXPROCS=2 nohup "$consul_bin" agent -dev -node=soa-lab3 -hcl='ports { http = 61818
-      server = 61819
-      serf_lan = 61820
-      serf_wan = 61821
-      dns = 61822
-      grpc = -1
-      grpc_tls = -1
-    } dns_config { only_passing = true }'  -bind=127.0.0.1 -client=127.0.0.1 \
+  GOMAXPROCS=2 nohup "$consul_bin" agent -dev -node=soa-lab3 \
+    -config-file="$DIR/consul/helios.hcl" -bind=127.0.0.1 -client=127.0.0.1 \
     >"$DIR/logs/consul.log" 2>&1 </dev/null &
   consul_pid=$!
   for _ in $(seq 1 30); do
@@ -156,18 +175,74 @@ PG_HOST="${SOA_DB_HOST:-${PG_HOST:-pg}}"
 PG_PORT="${SOA_DB_PORT:-${PG_PORT:-5432}}"
 PG_DB="${SOA_DB_NAME:-${PG_DB:-studs}}"
 export SOA_DB_USER SOA_DB_PASSWORD
-export SOA_JDBC_URL="${SOA_JDBC_URL:-jdbc:postgresql://$PG_HOST:$PG_PORT/$PG_DB?currentSchema=$SCHEMA}"
-export SOA_HTTP_PORT SOA_HTTPS_PORT SOA_HTTPS_REDIRECT_PORT SOA_PUBLIC_HOST SOA_KEYSTORE_PASSWORD
+export SOA_JDBC_URL="${SOA_JDBC_URL:-jdbc:postgresql://$PG_HOST:$PG_PORT/$PG_DB}"
+export SOA_HTTP_PORT SOA_HTTPS_PORT SOA_HTTPS_REDIRECT_PORT SOA_PUBLIC_HOST SOA_KEYSTORE_PASSWORD SOA_TRUSTSTORE_PASSWORD
 export SOA_ORGANIZATION_URL="${SOA_ORGANIZATION_URL:-https://localhost:$SOA_HTTPS_PORT}"
+export SOA_CONSUL_STATIC_CATALOG
 export SOA_EJB_POOL_SIZE SOA_CONSUL_URL SOA_CONSUL_SERVICE_ADDRESS SOA_CONSUL_SERVICE_PORT
+
+if [[ -z "$SOA_INTERNAL_API_TOKEN" ]]; then
+  SOA_INTERNAL_API_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+fi
+[[ "$SOA_INTERNAL_API_TOKEN" != replace-with-* ]] || {
+  echo "Replace the placeholder SOA_INTERNAL_API_TOKEN in $DIR/.env before starting WildFly" >&2
+  exit 1
+}
+export SOA_INTERNAL_API_TOKEN
 
 # Bootstrap once from the existing pgpass; later starts use only this private .env.
 if [[ ! -e "$DIR/.env" ]]; then
-  (umask 077; for name in SOA_DB_USER SOA_DB_PASSWORD SOA_JDBC_URL SOA_HTTP_PORT SOA_HTTPS_PORT SOA_HTTPS_REDIRECT_PORT SOA_PUBLIC_HOST SOA_KEYSTORE_PASSWORD SOA_ORGANIZATION_URL SOA_EJB_POOL_SIZE SOA_CONSUL_URL SOA_CONSUL_SERVICE_ADDRESS SOA_CONSUL_SERVICE_PORT; do
+  (umask 077; for name in SOA_DB_USER SOA_DB_PASSWORD SOA_JDBC_URL SOA_HTTP_PORT SOA_HTTPS_PORT SOA_HTTPS_REDIRECT_PORT SOA_PUBLIC_HOST SOA_KEYSTORE_PASSWORD SOA_TRUSTSTORE_PASSWORD SOA_INTERNAL_API_TOKEN SOA_ORGANIZATION_URL SOA_EJB_POOL_SIZE SOA_CONSUL_URL SOA_CONSUL_SERVICE_ADDRESS SOA_CONSUL_SERVICE_PORT; do
     printf '%s=%q\n' "$name" "${!name}"
   done) > "$DIR/.env"
+elif ! grep -Eq '^SOA_INTERNAL_API_TOKEN=[^[:space:]]+' "$DIR/.env"; then
+  { sed '/^SOA_INTERNAL_API_TOKEN=/d' "$DIR/.env"; printf 'SOA_INTERNAL_API_TOKEN=%q\n' "$SOA_INTERNAL_API_TOKEN"; } > "$DIR/.env.new"
+  mv "$DIR/.env.new" "$DIR/.env"
+fi
+if ! grep -Eq '^SOA_TRUSTSTORE_PASSWORD=' "$DIR/.env"; then
+  { cat "$DIR/.env"; printf 'SOA_TRUSTSTORE_PASSWORD=%q\n' "$SOA_TRUSTSTORE_PASSWORD"; } > "$DIR/.env.new"
+  mv "$DIR/.env.new" "$DIR/.env"
 fi
 chmod 600 "$DIR/.env"
+
+# FreeBSD may reject Java's default memory reservation even for keytool.
+keytool() {
+  command keytool -J-Xms16m -J-Xmx96m -J-XX:CompressedClassSpaceSize=32m \
+    -J-XX:ReservedCodeCacheSize=48m -J-XX:ActiveProcessorCount=2 -J-XX:+UseSerialGC "$@"
+}
+# Keep the self-signed identity stable across releases; generated keys stay on the server.
+mkdir -p "$DIR/tls"
+if [[ ! -s "$DIR/tls/server.p12" ]]; then
+  keytool -genkeypair -alias soa-lab3 -keyalg RSA -keysize 3072 -storetype PKCS12 \
+    -keystore "$DIR/tls/server.p12" -storepass "$SOA_KEYSTORE_PASSWORD" \
+    -keypass "$SOA_KEYSTORE_PASSWORD" -validity 825 -dname "CN=$SOA_PUBLIC_HOST, OU=SOA Lab, O=IFMO, C=RU" \
+    -ext "SAN=dns:localhost,dns:app,dns:$SOA_PUBLIC_HOST,ip:127.0.0.1"
+fi
+# Distinguish an unreadable keystore or JVM failure from a missing alias.
+keytool -list -keystore "$DIR/tls/server.p12" -storepass "$SOA_KEYSTORE_PASSWORD" >/dev/null
+if keytool -list -keystore "$DIR/tls/server.p12" -storepass "$SOA_KEYSTORE_PASSWORD" \
+  -alias soa-lab3 >/dev/null 2>&1; then
+  SOA_CERT_ALIAS=soa-lab3
+elif keytool -list -keystore "$DIR/tls/server.p12" -storepass "$SOA_KEYSTORE_PASSWORD" \
+  -alias soa-lab2 >/dev/null 2>&1; then
+  # Lab 2 installations already have this stable identity; keep it through the upgrade.
+  SOA_CERT_ALIAS=soa-lab2
+else
+  echo "No soa-lab3/soa-lab2 private-key entry found in $DIR/tls/server.p12" >&2
+  exit 1
+fi
+if [[ ! -s "$DIR/tls/truststore.p12" ]]; then
+  keytool -exportcert -rfc -alias "$SOA_CERT_ALIAS" -keystore "$DIR/tls/server.p12" \
+    -storepass "$SOA_KEYSTORE_PASSWORD" -file "$DIR/tls/server.crt"
+  keytool -importcert -noprompt -alias "$SOA_CERT_ALIAS" -file "$DIR/tls/server.crt" -storetype PKCS12 \
+    -keystore "$DIR/tls/truststore.p12" -storepass "$SOA_TRUSTSTORE_PASSWORD"
+fi
+if [[ ! -s "$DIR/tls/haproxy.pem" ]]; then
+  SOA_CERT_PASSWORD="$SOA_KEYSTORE_PASSWORD" openssl pkcs12 -in "$DIR/tls/server.p12" \
+    -nodes -passin env:SOA_CERT_PASSWORD -out "$DIR/tls/haproxy.pem"
+  chmod 600 "$DIR/tls/haproxy.pem"
+fi
+chmod 600 "$DIR/tls/server.p12" "$DIR/tls/truststore.p12" "$DIR/tls/haproxy.pem"
 export SOA_MANAGEMENT_PORT="${SOA_MANAGEMENT_PORT:-61812}"
 
 # --- 3. Stop any previous instance before touching the configuration ----------------------
@@ -213,18 +288,18 @@ install -m 600 "$DIR/tls/truststore.p12" "$WILDFLY_HOME/standalone/configuration
 # configure-wildfly.sh is idempotent, so it runs on every deployment to pick up changes to
 # the database, port or credentials.
 log "Applying WildFly configuration"
-WILDFLY_HOME="$WILDFLY_HOME" "$DIR/configure-wildfly.sh"
+SOA_DISABLE_LEGACY_DEPLOYMENTS=true WILDFLY_HOME="$WILDFLY_HOME" "$DIR/configure-wildfly.sh"
 
 # Migrate the old deployment's fixed 1 GiB heap to the runtime options below.
 if grep -q 'soa-truststore.p12' "$WILDFLY_HOME/bin/standalone.conf"; then
   sed -i.bak '/soa-truststore.p12/s/-Xms128m -Xmx1g //g' "$WILDFLY_HOME/bin/standalone.conf"
 fi
-if ! grep -q 'soa-truststore.p12' "$WILDFLY_HOME/bin/standalone.conf"; then
+if ! grep -Fq "trustStorePassword=$SOA_TRUSTSTORE_PASSWORD" "$WILDFLY_HOME/bin/standalone.conf"; then
   log "Configuring the server JVM heap and trust store"
   # An explicit -Xmx is required because the default (a quarter of physical RAM) can exceed the
   # per-account memory limit on shared hosts such as helios.
   printf '\nJAVA_OPTS="$JAVA_OPTS %s -Djavax.net.ssl.trustStore=%s/standalone/configuration/soa-truststore.p12 -Djavax.net.ssl.trustStorePassword=%s -Djavax.net.ssl.trustStoreType=PKCS12"\n' \
-    "" "$WILDFLY_HOME" "$SOA_KEYSTORE_PASSWORD" >> "$WILDFLY_HOME/bin/standalone.conf"
+    "" "$WILDFLY_HOME" "$SOA_TRUSTSTORE_PASSWORD" >> "$WILDFLY_HOME/bin/standalone.conf"
 fi
 
 # --- 6. Start -----------------------------------------------------------------------------
@@ -263,13 +338,9 @@ fi
 for endpoint in /organizations /openapi/organizations /ui/; do
   curl --fail --silent --show-error --insecure --max-time 30 "https://localhost:$SOA_HTTPS_PORT$endpoint" > /dev/null
 done
-if [[ -n "$SOA_PROXY_PORT" ]]; then
-  DIR="$DIR" bash "$DIR/setup-proxy.sh" start
-  curl --fail --silent --show-error --location --insecure --max-redirs 3 --max-time 30 \
-    "http://localhost:$SOA_PROXY_PORT/" > /dev/null
-else
+if [[ -z "$SOA_PROXY_PORT" ]]; then
   curl --fail --silent --show-error --location --insecure --max-redirs 3 --max-time 30 \
     --resolve "$SOA_PUBLIC_HOST:$SOA_HTTPS_REDIRECT_PORT:127.0.0.1" \
     "http://localhost:$SOA_HTTP_PORT/" > /dev/null
 fi
-log "WildFly is running; APIs and UI passed HTTPS checks and HTTP redirect (pid $(cat "$DIR/wildfly.pid"))"
+log "WildFly is running; APIs and UI passed HTTPS checks (pid $(cat "$DIR/wildfly.pid"))"

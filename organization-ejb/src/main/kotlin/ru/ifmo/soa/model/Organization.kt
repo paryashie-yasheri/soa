@@ -52,3 +52,14 @@ data class OrganizationFilter(
 ) : Serializable
 
 data class OrganizationPage(val total: Int, val page: Int, val size: Int, val items: List<Organization>) : Serializable
+
+/** Salary is interpreted as a monthly amount in RUB for Lab 3 scenario reports. */
+data class PayrollSnapshot(
+    val revision: Long,
+    val organizationCount: Long,
+    val employeeCount: Long,
+    val employeesWithSalary: Long,
+    val employeesWithoutSalary: Long,
+    val employeesWithInvalidSalary: Long,
+    val monthlyPayrollRub: Double,
+) : Serializable

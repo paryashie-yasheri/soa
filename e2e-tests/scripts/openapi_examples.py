@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Execute every explicit XML example against the disposable Docker Compose stack.
-Never accepts a remote URL or database: mutations/faults target local Compose only.
+"""Run all examples in disposable Compose, or read-only checks via an SSH tunnel.
+Database mutations and fault injection are confined to the Compose mode.
 Requires PyYAML (see ../requirements.txt).
 """
+import argparse
 import copy
 import http.server
 import json
@@ -18,11 +19,22 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import yaml
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--live-port', type=int, help='local SSH-forwarded Helios HTTPS port')
+parser.add_argument('--ca-file', help='trusted server certificate for the SSH-forwarded endpoint')
+args = parser.parse_args()
+if (args.live_port is None) != (args.ca_file is None):
+    parser.error('--live-port and --ca-file must be supplied together')
+if args.live_port is not None and not 1 <= args.live_port <= 65535:
+    parser.error('--live-port must be between 1 and 65535')
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ['docker', 'compose', '-f', str(ROOT / 'wildfly/compose.yaml')]
-PORT = int(os.environ.get('SOA_TEST_HTTPS_PORT', '62811'))
+PORT = args.live_port or int(os.environ.get('SOA_TEST_HTTPS_PORT', '62811'))
 BASE = f'https://localhost:{PORT}'
-CONTEXT = ssl._create_unverified_context()
+GATEWAY_PORT = int(os.environ.get('SOA_TEST_GATEWAY_PORT', '62812'))
+GATEWAY_BASE = f'https://localhost:{GATEWAY_PORT}'
+CONTEXT = ssl.create_default_context(cafile=args.ca_file) if args.ca_file else ssl._create_unverified_context()
 SPECS = {n: yaml.safe_load((ROOT / f'openapi/{n}-service.yaml').read_text()) for n in ('organization', 'orgdirectory')}
 EXAMPLES = {}
 CHECKED = set()
@@ -66,9 +78,11 @@ def sql(query):
     return command('exec', '-T', 'db', 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'soa', '-d', 'soa', '-Atc', query)
 
 
-def request(method, path, body=None, expected=200, content_type='application/xml'):
-    req = urllib.request.Request(BASE + path, data=body.encode() if body is not None else None,
-                                 method=method, headers={'Accept': 'application/xml', 'Content-Type': content_type})
+def request(method, path, body=None, expected=200, content_type='application/xml', headers=None, base=BASE):
+    request_headers = {'Accept': 'application/xml', 'Content-Type': content_type}
+    request_headers.update(headers or {})
+    req = urllib.request.Request(base + path, data=body.encode() if body is not None else None,
+                                 method=method, headers=request_headers)
     try:
         response = urllib.request.urlopen(req, context=CONTEXT, timeout=45)
     except urllib.error.HTTPError as error:
@@ -118,7 +132,8 @@ def check(key, actual, generated=False):
         actual = copy.deepcopy(actual)
         for node in actual.iter('creationDate'):
             # Dates are generated at creation, unlike the illustrative sample date.
-            assert node.text == time.strftime('%Y-%m-%d')
+            # WildFly runs in UTC in the Compose container.
+            assert node.text == time.strftime('%Y-%m-%d', time.gmtime())
             node.text = '2024-03-01'
     assert canonical(actual) == canonical(expected), (key, ET.tostring(actual).decode(), EXAMPLES[key])
     CHECKED.add(key)
@@ -155,23 +170,106 @@ def upstream(url):
     assert '"outcome" => "success"' in result, result
 
 
+def request_file(path, expected_content_type, base=BASE):
+    req = urllib.request.Request(base + path, method='GET', headers={'Accept': expected_content_type})
+    with urllib.request.urlopen(req, context=CONTEXT, timeout=45) as response:
+        data = response.read()
+        assert response.status == 200, (path, response.status)
+        assert response.headers.get_content_type() == expected_content_type, (path, response.headers)
+        assert data, path
+    route = path.split('?')[0]
+    for service, template, operation in OPERATIONS:
+        prefixed = ('/orgdirectory' if service == 'orgdirectory' else '') + template
+        if operation == 'GET' and re.fullmatch(re.sub(r'\{[^}]+\}', '[^/]+', prefixed), route):
+            EXERCISED.add((service, template, operation))
+    return data
+
+
+def await_report(report_id):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        status = request('GET', f'/orgdirectory/reports/{report_id}', base=GATEWAY_BASE)
+        if status.findtext('state') == 'COMPLETED':
+            return status
+        assert status.findtext('state') != 'FAILED', ET.tostring(status, encoding='unicode')
+        time.sleep(0.25)
+    raise AssertionError(f'Report {report_id} did not complete in 90 seconds')
+
+
+def live_documents(live_gateway=False):
+    for service, path in [('organization', 'organizations'), ('orgdirectory', 'orgdirectory')]:
+        if live_gateway:
+            with urllib.request.urlopen(f'{BASE}/ui/openapi/{service}-service.yaml', context=CONTEXT, timeout=15) as response:
+                assert yaml.safe_load(response) == SPECS[service], f'{service} bundled OpenAPI differs from source'
+            if service == 'orgdirectory':
+                # The Spring deployment ships the contract with the UI.
+                continue
+        with urllib.request.urlopen(BASE + '/openapi/' + path + '?format=JSON', context=CONTEXT, timeout=15) as response:
+            live = json.load(response)
+        assert live['servers'] == SPECS[service]['servers'], live['servers']
+        assert all('description' not in server for server in live['servers'])
+        for route, operations in SPECS[service]['paths'].items():
+            for method, operation in operations.items():
+                if not isinstance(operation, dict) or 'requestBody' not in operation:
+                    continue
+                expected = operation['requestBody']['content']['application/xml']
+                actual = live['paths'][route][method]['requestBody']['content']['application/xml']
+                assert actual == expected, ('Scanner changed XML request contract', route, method, actual)
+
+if args.live_port is not None:
+    live_documents(live_gateway=True)
+    organizations = request('GET', '/organizations')
+    assert organizations.tag == 'organizations', organizations.tag
+    for path in ('/organizations/stats/grouped-by-name',
+                 '/organizations/stats/annual-turnover/less-than/1000001',
+                 '/organizations/stats/annual-turnover/unique'):
+        request('GET', path)
+    for path in ('/orgdirectory/filter/employees/0/10', '/orgdirectory/order/name/false'):
+        assert request('GET', path).findtext('total') is not None, path
+    check(example('organization', '/examples/endpointNotFound')[0],
+          request('GET', '/not-an-endpoint', expected=404))
+    check(component('orgdirectory', 'EndpointNotFound'),
+          request('GET', '/orgdirectory/not-an-endpoint', expected=404))
+    for path in ('/orgdirectory/reports/invalid-id', '/orgdirectory/reports/invalid-id/file',
+                 '/orgdirectory/reports/documents/invalid-id'):
+        request('GET', path, expected=400)
+    print('Helios OpenAPI contracts and read-only XML checks passed.', flush=True)
+    raise SystemExit(0)
+
+
 # Guard against an SSH tunnel or arbitrary service on the test port before ANY writes.
 port_mapping = command('port', 'app', '61811')
 assert port_mapping == f'127.0.0.1:{PORT}', port_mapping
 assert sql('SELECT current_database(), current_user') == 'soa|soa'
 ready()
-for service, path in [('organization', 'organizations'), ('orgdirectory', 'orgdirectory')]:
-    with urllib.request.urlopen(BASE + '/openapi/' + path + '?format=JSON', context=CONTEXT) as response:
-        live = json.load(response)
-    assert live['servers'] == SPECS[service]['servers'], live['servers']
-    assert all('description' not in server for server in live['servers'])
-    for route, operations in SPECS[service]['paths'].items():
-        for method, operation in operations.items():
-            if not isinstance(operation, dict) or 'requestBody' not in operation:
-                continue
-            expected = operation['requestBody']['content']['application/xml']
-            actual = live['paths'][route][method]['requestBody']['content']['application/xml']
-            assert actual == expected, ('Scanner changed XML request contract', route, method, actual)
+live_documents()
+
+# Exercise every operation added for the Lab 3 report and document workflow.
+# Keep the Monte Carlo job small; the E2E suite covers its upper load bound.
+reset()
+organization = create('Payroll example', '100000')
+organization_id = organization.attrib['id']
+request('POST', f'/organizations/{organization_id}/employees', EMP_XML, 201)
+forecast = '<payrollForecastRequest><months>2</months><simulations>100</simulations><annualGrowthPercent>0</annualGrowthPercent><annualVolatilityPercent>0</annualVolatilityPercent><seed>67322</seed></payrollForecastRequest>'
+submission = request(
+    'POST', '/orgdirectory/reports/payroll-forecast', forecast, expected=202,
+    headers={'Idempotency-Key': f'openapi-{time.time_ns()}'}, base=GATEWAY_BASE,
+)
+report_id = submission.findtext('id')
+assert report_id and re.fullmatch(r'[0-9a-fA-F-]{36}', report_id), ET.tostring(submission, encoding='unicode')
+completed = await_report(report_id)
+assert completed.findtext('state') == 'COMPLETED'
+assert completed.find('.//point') is not None
+assert request_file(f'/orgdirectory/reports/{report_id}/file?format=csv', 'text/csv', base=GATEWAY_BASE).startswith(b'record_type,')
+document = request('POST', f'/orgdirectory/reports/{report_id}/documents', base=GATEWAY_BASE)
+document_id = document.findtext('id')
+assert document_id and re.fullmatch(r'[0-9a-fA-F-]{36}', document_id)
+assert request('GET', f'/orgdirectory/reports/documents/{document_id}', base=GATEWAY_BASE).findtext('state') == 'SUBMITTED'
+decision = request(
+    'POST', f'/orgdirectory/reports/documents/{document_id}/decision', '<decision>APPROVED</decision>',
+    base=GATEWAY_BASE,
+)
+assert decision.findtext('state') == 'APPROVED'
 
 reset()
 created = request('POST', '/organizations', ORG_XML, 201)

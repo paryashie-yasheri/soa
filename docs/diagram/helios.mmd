@@ -1,0 +1,36 @@
+flowchart LR
+  browser["Browser"]
+
+  subgraph helios_host["Helios · helios.cs.ifmo.ru"]
+    subgraph primary["helios · s389491"]
+      gateway["HAProxy<br/>HTTPS 61815 · legacy 61811"]
+      wildfly["WildFly · 127.0.0.1:61813<br/>Organization Service and React UI"]
+      caller1["OrgDirectory replica 1<br/>127.0.0.1:61816"]
+      minio[("MinIO · 127.0.0.1:61823<br/>soa-reports bucket")]
+      consul1["Consul · 127.0.0.1<br/>HTTP 61818 · DNS 61822"]
+    end
+
+    subgraph secondary["helios2 · s408614"]
+      caller2["OrgDirectory replica 2<br/>127.0.0.1:61817"]
+      consul2["Consul · 127.0.0.1<br/>HTTP 61825 · DNS 61829"]
+    end
+  end
+
+  postgres[("PostgreSQL · pg:5432<br/>studs database · s389491 schema")]
+
+  browser -->|"HTTPS"| gateway
+  gateway -->|"/organizations and /ui/"| wildfly
+  gateway -->|"/orgdirectory/"| caller1
+  gateway -->|"/orgdirectory/"| caller2
+  caller1 -->|"HTTPS"| wildfly
+  caller2 -->|"HTTPS"| wildfly
+  caller1 -->|"Report state and files"| minio
+  caller2 -->|"Report state and files"| minio
+  wildfly -->|"JDBC"| postgres
+
+  gateway -. "DNS lookup" .-> consul1
+  gateway -. "DNS lookup" .-> consul2
+  caller1 -. "HTTP discovery" .-> consul1
+  caller1 -.-> consul2
+  caller2 -. "HTTP discovery" .-> consul2
+  caller2 -.-> consul1

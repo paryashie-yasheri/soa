@@ -48,6 +48,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reports/payroll-forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Поставить расчёт фонда оплаты труда в очередь
+         * @description Создаёт идемпотентную задачу Monte Carlo. Зарплата трактуется как месячная сумма в рублях.
+         *     Результат является сценарным расчётом на основе переданных допущений, а не статистически
+         *     обученным прогнозом. Снимок данных организации агрегируется одной внутренней операцией;
+         *     результат кэшируется по ревизии данных, параметрам и версии алгоритма.
+         */
+        post: operations["submitPayrollForecast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Получить состояние и результат расчёта */
+        get: operations["getPayrollForecast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Скачать PDF или CSV из закрытого S3-хранилища */
+        get: operations["downloadPayrollForecast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/{id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Передать готовый отчёт в mock-адаптер 1С */
+        post: operations["submitReportDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/documents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Получить состояние документа */
+        get: operations["getReportDocument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reports/documents/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Зафиксировать демонстрационное решение mock-адаптера 1С */
+        post: operations["recordMock1CDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -106,6 +214,58 @@ export interface components {
             total: number;
             items?: components["schemas"]["Organization"][];
         };
+        PayrollForecastRequest: {
+            months: number;
+            simulations: number;
+            annualGrowthPercent: number;
+            annualVolatilityPercent: number;
+            /** Format: int64 */
+            seed: number;
+        };
+        ReportSubmission: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+            /** Format: int64 */
+            sourceRevision: number;
+            cached: boolean;
+        };
+        PayrollReport: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+            /** Format: int64 */
+            sourceRevision: number;
+            cached: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            error?: string;
+            result?: components["schemas"]["PayrollForecastResult"];
+        };
+        PayrollForecastResult: {
+            algorithmVersion: string;
+            disclaimer: string;
+            source: Record<string, never>;
+            parameters: components["schemas"]["PayrollForecastRequest"];
+            points: Record<string, never>[];
+        };
+        Document: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            reportId: string;
+            /** @enum {string} */
+            state: "SUBMITTED" | "APPROVED" | "REJECTED";
+            externalReference: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @enum {string} */
+        DocumentDecision: "APPROVED" | "REJECTED";
         Error: {
             /**
              * Format: int32
@@ -134,7 +294,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        reportId: string;
+        documentId: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -290,6 +453,263 @@ export interface operations {
                      *       <message>Истекло время ожидания ответа от Organization Service</message>
                      *     </error>
                      */
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    submitPayrollForecast: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/xml": components["schemas"]["PayrollForecastRequest"];
+            };
+        };
+        responses: {
+            /** @description Отчёт принят; опрашивайте URL из заголовка Location */
+            202: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["ReportSubmission"];
+                };
+            };
+            /** @description Некорректный XML, параметры или ключ идемпотентности */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            /** @description Ключ идемпотентности ранее использован с другим запросом */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            /** @description Нет данных о корректной зарплате для расчёта */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            /** @description Очередь заполнена */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            /** @description Не удалось получить агрегированный снимок Organization Service */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getPayrollForecast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["reportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние очереди и, после завершения, результаты по месяцам */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["PayrollReport"];
+                };
+            };
+            /** @description Некорректный UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["EndpointNotFound"];
+        };
+    };
+    downloadPayrollForecast: {
+        parameters: {
+            query?: {
+                format?: "pdf" | "csv";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["reportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Содержимое отчёта */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "text/csv": string;
+                };
+            };
+            /** @description Неизвестный формат */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["EndpointNotFound"];
+            /** @description Отчёт ещё не сформирован */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            /** @description S3-хранилище временно недоступно */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    submitReportDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["reportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Документ создан или уже зарегистрирован */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Document"];
+                };
+            };
+            404: components["responses"]["EndpointNotFound"];
+            /** @description Отчёт ещё не завершён */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getReportDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["documentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние mock-документооборота */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Document"];
+                };
+            };
+            404: components["responses"]["EndpointNotFound"];
+        };
+    };
+    recordMock1CDecision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["documentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/xml": components["schemas"]["DocumentDecision"];
+            };
+        };
+        responses: {
+            /** @description Решение зафиксировано */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Document"];
+                };
+            };
+            /** @description Допустимы только APPROVED и REJECTED */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["EndpointNotFound"];
+            /** @description Решение уже зафиксировано */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/xml": components["schemas"]["Error"];
                 };
             };

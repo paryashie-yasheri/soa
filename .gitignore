@@ -36,5 +36,6 @@ Thumbs.db
 # Generated TLS credentials and runtime state
 /tls/
 **/.env
+**/.orgdirectory.env
 /logs/
 /pids/

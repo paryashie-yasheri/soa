@@ -14,8 +14,11 @@ class ConsulRegistration {
     private val consul = System.getProperty("soa.consul.url", "http://127.0.0.1:8500").trimEnd('/')
     private val serviceId = System.getProperty("soa.consul.service.id", "soa-organizations")
 
+    private val enabled = System.getenv("SOA_CONSUL_STATIC_CATALOG") != "true"
+
     @PostConstruct
     fun register() {
+        if (!enabled) return
         val host = System.getProperty("soa.consul.service.address", "127.0.0.1")
         val port = System.getProperty("soa.consul.service.port", "61811").toInt()
         val json =
@@ -35,6 +38,7 @@ class ConsulRegistration {
 
     @PreDestroy
     fun deregister() {
+        if (!enabled) return
         request("PUT", "/v1/agent/service/deregister/${encodePath(serviceId)}", "")
     }
 

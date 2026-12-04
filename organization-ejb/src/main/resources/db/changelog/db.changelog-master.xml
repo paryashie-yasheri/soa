@@ -5,4 +5,7 @@
     <include file="db/changelog/001-organizations.xml" relativeToChangelogFile="false"/>
     <include file="db/changelog/002-employees.xml" relativeToChangelogFile="false"/>
     <include file="db/changelog/003-unbounded-text.xml"/>
+    <include file="db/changelog/004-lab3-source-revision.xml"/>
+    <include file="db/changelog/005-lab3-source-revision-triggers.xml"/>
+    <include file="db/changelog/006-lab3-source-revision-statement-triggers.xml"/>
 </databaseChangeLog>

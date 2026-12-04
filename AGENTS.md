@@ -18,6 +18,7 @@
 - Run Docker stacks sequentially: variants reuse host ports such as `62811` and `15432`. Stop each stack and verify cleanup before starting another.
 - Local generated TLS keys, truststores, database volumes, and build output belong to disposable local test environments; do not commit them.
 - Do not deploy to Helios or alter a remote environment during local verification.
+- Read [Helios deployment limits](docs/helios-limitations.md) before changing Helios deployment or its tests. The guide documents the shared loopback, account disk quotas, JVM settings, and Docker resource budgets. Use `./gradlew :e2e-tests:heliosE2e` to verify that topology locally.
 
 ## Frontend conventions
 

@@ -1,7 +1,11 @@
 package ru.ifmo.soa.core
 
 import org.springframework.stereotype.Component
+import org.springframework.beans.factory.annotation.Value
 import com.fasterxml.jackson.databind.ObjectMapper
+import jakarta.annotation.PostConstruct
+import jakarta.annotation.PreDestroy
+import ru.ifmo.soa.discovery.ConsulEndpoints
 import org.w3c.dom.Element
 import java.io.StringReader
 import java.io.StringWriter
@@ -19,18 +23,42 @@ import org.xml.sax.InputSource
 
 data class OrganizationDocument(val id: Int, val xml: String)
 
+data class DirectoryPayrollSnapshot(
+    val revision: Long,
+    val organizationCount: Long,
+    val employeeCount: Long,
+    val employeesWithSalary: Long,
+    val employeesWithoutSalary: Long,
+    val employeesWithInvalidSalary: Long,
+    val monthlyPayrollRub: Double,
+)
+
+interface OrganizationGateway {
+    fun allOrganizations(sortBy: String? = null, descending: Boolean = false): List<OrganizationDocument>
+    fun filterByEmployeeCount(minimum: Int, maximum: Int): List<OrganizationDocument>
+    fun payrollSnapshot(): DirectoryPayrollSnapshot
+}
+
 @Component
-class OrganizationApiRepository {
-    private val fallbackBase: String = System.getProperty("organization-service.url")
-        ?: System.getenv("ORGANIZATION_SERVICE_URL") ?: "https://localhost:61811"
-    private val consulUrl = System.getenv("CONSUL_HTTP_ADDR") ?: "http://localhost:8500"
-    private val json = ObjectMapper()
+class OrganizationApiRepository(
+    @Value("\${organization.service.url:https://localhost:61811}") private val fallbackBase: String,
+    @Value("\${organization.consul.url:http://localhost:8500}") private val consulUrl: String,
+    @Value("\${organization.internal.token:}") private val internalToken: String,
+    json: ObjectMapper,
+) : OrganizationGateway {
+    private val discovery = ConsulEndpoints(URI.create(fallbackBase), consulUrl, "soa-organizations", json)
+
+    @PostConstruct
+    fun startDiscovery() = discovery.start()
+
+    @PreDestroy
+    fun stopDiscovery() = discovery.close()
 
     private val client: HttpClient by lazy {
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build()
     }
 
-    fun allOrganizations(sortBy: String? = null, descending: Boolean = false): List<OrganizationDocument> {
+    override fun allOrganizations(sortBy: String?, descending: Boolean): List<OrganizationDocument> {
         var page = 1
         var total = Int.MAX_VALUE
         val result = mutableListOf<OrganizationDocument>()
@@ -53,17 +81,55 @@ class OrganizationApiRepository {
         return result
     }
 
-    fun employeeCount(organizationId: Int): Int {
-        val root = parse(get("/organizations/$organizationId/employees")).documentElement
-        return children(root).count { it.tagName == "employee" }
+    override fun filterByEmployeeCount(minimum: Int, maximum: Int): List<OrganizationDocument> {
+        var page = 1
+        var total = Int.MAX_VALUE
+        val result = mutableListOf<OrganizationDocument>()
+        while (result.size < total) {
+            val query = "minimum=$minimum&maximum=$maximum&page=$page&size=100"
+            val root = parse(get("/organizations/internal/lab3/employee-counts?$query", internal = true)).documentElement
+            total = root.child("total")?.textContent?.toIntOrNull()
+                ?: error("Organization Service вернул XML без total")
+            check(root.tagName == "organizations" && total >= 0) { "Некорректная страница Organization Service" }
+            val items = children(root).filter { it.tagName == "organization" }
+                .map { OrganizationDocument(it.getAttribute("id").toInt(), serialize(it)) }
+            check(items.isNotEmpty() || result.size >= total) {
+                "Organization Service вернул пустую страницу до конца результата"
+            }
+            result += items
+            page++
+            if (page > 10000 && result.size < total) error("Слишком много страниц от Organization Service")
+        }
+        return result
     }
 
-    private fun get(path: String): String {
-        val request = HttpRequest.newBuilder(URI.create(resolveOrganizationService().trimEnd('/') + path))
+    override fun payrollSnapshot(): DirectoryPayrollSnapshot {
+        val root = parse(get("/organizations/internal/lab3/payroll-snapshot", internal = true)).documentElement
+        check(root.tagName == "payrollSnapshot") { "Некорректный payroll snapshot" }
+        fun number(name: String): Long = root.child(name)?.textContent?.toLongOrNull()
+            ?: error("Organization Service вернул некорректный $name")
+        val monthlyPayroll = root.child("monthlyPayrollRub")?.textContent?.toDoubleOrNull()
+            ?: error("Organization Service вернул некорректный monthlyPayrollRub")
+        check(monthlyPayroll.isFinite() && monthlyPayroll >= 0) { "Некорректный размер фонда оплаты труда" }
+        return DirectoryPayrollSnapshot(
+            revision = number("revision"),
+            organizationCount = number("organizationCount"),
+            employeeCount = number("employeeCount"),
+            employeesWithSalary = number("employeesWithSalary"),
+            employeesWithoutSalary = number("employeesWithoutSalary"),
+            employeesWithInvalidSalary = number("employeesWithInvalidSalary"),
+            monthlyPayrollRub = monthlyPayroll,
+        )
+    }
+
+    private fun get(path: String, internal: Boolean = false): String {
+        if (internal && internalToken.isBlank()) throw DirectoryFault(503, "Не настроен внутренний доступ к Organization Service")
+        val builder = HttpRequest.newBuilder(URI.create(resolveOrganizationService().trimEnd('/') + path))
             .timeout(Duration.ofSeconds(12))
             .header("Accept", "application/xml")
             .GET()
-            .build()
+        if (internal) builder.header("X-Internal-Token", internalToken)
+        val request = builder.build()
         val response = try {
             client.send(request, HttpResponse.BodyHandlers.ofString())
         } catch (e: java.net.http.HttpTimeoutException) {
@@ -95,30 +161,9 @@ class OrganizationApiRepository {
 
     private fun encode(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8)
 
-    private fun resolveOrganizationService(): String {
-        val entries = try {
-            val request = HttpRequest.newBuilder(
-                URI.create(consulUrl.trimEnd('/') + "/v1/health/service/soa-organizations?passing=true")
-            ).timeout(Duration.ofSeconds(2)).GET().build()
-            val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() !in 200..299) return fallbackBase
-            json.readTree(response.body())
-        } catch (_: Exception) {
-            return fallbackBase
-        }
-        if (!entries.isArray) throw DirectoryFault(503, "Некорректный ответ Consul")
-        val endpoints = entries.mapNotNull { entry ->
-            val service = entry.path("Service")
-            val address = service.path("Address").asText()
-                .ifBlank { entry.path("Node").path("Address").asText() }
-            val port = service.path("Port").asInt()
-            if (address.isBlank() || port !in 1..65535) null
-            else "https://$address:$port"
-        }
-        return endpoints.randomOrNull()
+    private fun resolveOrganizationService(): String =
+        discovery.current().randomOrNull()?.toString()
             ?: throw DirectoryFault(503, "Нет доступных экземпляров Organization Service")
-    }
-
 }
 
 class DirectoryTimeout : RuntimeException()

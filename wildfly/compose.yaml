@@ -1,3 +1,5 @@
+name: soa-lab3
+
 services:
   consul:
     image: hashicorp/consul:1.20
@@ -18,6 +20,7 @@ services:
       POSTGRES_USER: soa
       POSTGRES_PASSWORD: soa-local
     volumes:
+      - soa-db-data:/var/lib/postgresql/data
       - ../database/init:/docker-entrypoint-initdb.d:ro
     ports:
       - "127.0.0.1:15432:5432"
@@ -44,6 +47,8 @@ services:
       SOA_CONSUL_URL: http://consul:8500
       SOA_CONSUL_SERVICE_ADDRESS: app
       SOA_CONSUL_SERVICE_PORT: 61811
+      SOA_INTERNAL_API_TOKEN: local-only-internal-token-change-before-any-shared-use
+      SOA_TRUSTSTORE_PASSWORD: changeit
     ports:
       - "127.0.0.1:${SOA_TEST_HTTP_PORT:-62810}:61810"
       - "127.0.0.1:${SOA_TEST_HTTPS_PORT:-62811}:61811"
@@ -54,6 +59,25 @@ services:
       retries: 24
       start_period: 5m
 
+  minio:
+    build:
+      context: ../e2e-tests/helios
+      dockerfile: Minio.Dockerfile
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: soa-local-access
+      MINIO_ROOT_PASSWORD: soa-local-secret-change-this
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, "http://127.0.0.1:9000/minio/health/live"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
   orgdirectory1:
     build:
       context: ..
@@ -61,11 +85,21 @@ services:
     environment:
       SERVER_PORT: 8080
       ORGANIZATION_SERVICE_URL: https://app:61811
+      ORGANIZATION_INTERNAL_TOKEN: local-only-internal-token-change-before-any-shared-use
       CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory1
+      CONSUL_SERVICE_ADDRESS: orgdirectory1
+      ORGDIR_S3_ENDPOINT: http://minio:9000
+      ORGDIR_S3_ACCESS_KEY: soa-local-access
+      ORGDIR_S3_SECRET_KEY: soa-local-secret-change-this
+      ORGDIR_S3_BUCKET: soa-reports
+      REPORT_WORKER_ENABLED: "true"
     depends_on:
       app:
         condition: service_healthy
       consul:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     ports:
       - "127.0.0.1:61813:8080"
@@ -85,11 +119,21 @@ services:
     environment:
       SERVER_PORT: 8080
       ORGANIZATION_SERVICE_URL: https://app:61811
+      ORGANIZATION_INTERNAL_TOKEN: local-only-internal-token-change-before-any-shared-use
       CONSUL_HTTP_ADDR: http://consul:8500
+      CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory2
+      CONSUL_SERVICE_ADDRESS: orgdirectory2
+      ORGDIR_S3_ENDPOINT: http://minio:9000
+      ORGDIR_S3_ACCESS_KEY: soa-local-access
+      ORGDIR_S3_SECRET_KEY: soa-local-secret-change-this
+      ORGDIR_S3_BUCKET: soa-reports
+      REPORT_WORKER_ENABLED: "true"
     depends_on:
       app:
         condition: service_healthy
       consul:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     ports:
       - "127.0.0.1:61814:8080"
@@ -102,6 +146,8 @@ services:
 
   haproxy:
     image: haproxy:3.1-alpine
+    # The local TLS key is mounted read-only and generated with mode 0600.
+    user: "0"
     volumes:
       - ../haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ../tls/haproxy.pem:/usr/local/etc/haproxy/haproxy.pem:ro
@@ -112,4 +158,14 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:62812:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -Eq ':1F90[[:space:]]+[^[:space:]]+[[:space:]]+0A([[:space:]]|$)' /proc/net/tcp /proc/net/tcp6"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  soa-db-data:
+  minio-data:
 

@@ -33,25 +33,70 @@ tasks.register("generateTls") {
     val tlsDir = layout.projectDirectory.dir("tls").asFile
     val server = File(tlsDir, "server.p12")
     val truststore = File(tlsDir, "truststore.p12")
-    outputs.files(server, truststore)
+    val haproxyPem = File(tlsDir, "haproxy.pem")
+    val crt = File(tlsDir, "server.crt")
+    outputs.files(server, truststore, haproxyPem, crt)
     doLast {
-        fun run(vararg command: String) {
-            val process = ProcessBuilder(*command).inheritIO().start()
+        fun run(vararg command: String, environment: Map<String, String> = emptyMap()) {
+            val builder = ProcessBuilder(*command).inheritIO()
+            builder.environment().putAll(environment)
+            val process = builder.start()
             check(process.waitFor() == 0) { "Command failed: ${command.joinToString(" ")}" }
+        }
+        fun capture(vararg command: String): String {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.waitFor() == 0) { "Command failed: ${command.joinToString(" ")}\n$output" }
+            return output
         }
         val keytool = File(System.getProperty("java.home"), "bin/keytool").absolutePath
         tlsDir.mkdirs()
+        val hasDockerAlias = server.exists() && capture(
+            keytool, "-list", "-v", "-alias", "soa-lab2", "-keystore", server.absolutePath, "-storepass", "changeit",
+        ).contains("DNSName: app")
+        if (server.exists() && !hasDockerAlias) {
+            check(server.delete()) { "Could not replace the local TLS certificate without the Docker app SAN" }
+            truststore.delete()
+            crt.delete()
+            if (haproxyPem.isDirectory) haproxyPem.deleteRecursively() else haproxyPem.delete()
+        }
         if (!server.exists()) {
             run(keytool, "-genkeypair", "-alias", "soa-lab2", "-keyalg", "RSA", "-keysize", "3072", "-storetype", "PKCS12",
                 "-keystore", server.absolutePath, "-storepass", "changeit", "-keypass", "changeit", "-validity", "825",
                 "-dname", "CN=localhost, OU=SOA Lab, O=IFMO, C=RU",
-                "-ext", "SAN=dns:localhost,dns:helios,dns:se.ifmo.ru,dns:helios.cs.ifmo.ru,ip:127.0.0.1")
+                "-ext", "SAN=dns:localhost,dns:app,dns:helios,dns:se.ifmo.ru,dns:helios.cs.ifmo.ru,ip:127.0.0.1")
+        }
+        if (!crt.exists()) {
+            run(keytool, "-exportcert", "-rfc", "-alias", "soa-lab2", "-keystore", server.absolutePath, "-storepass", "changeit", "-file", crt.absolutePath)
         }
         if (!truststore.exists()) {
-            val crt = File(tlsDir, "server.crt")
-            run(keytool, "-exportcert", "-rfc", "-alias", "soa-lab2", "-keystore", server.absolutePath, "-storepass", "changeit", "-file", crt.absolutePath)
             run(keytool, "-importcert", "-noprompt", "-alias", "soa-lab2", "-file", crt.absolutePath, "-storetype", "PKCS12",
                 "-keystore", truststore.absolutePath, "-storepass", "changeit")
+        }
+        if (haproxyPem.isDirectory) {
+            check(haproxyPem.deleteRecursively()) { "Could not remove invalid TLS path ${haproxyPem.absolutePath}" }
+        }
+        val validPem = if (haproxyPem.isFile) {
+            ProcessBuilder("openssl", "x509", "-in", haproxyPem.absolutePath, "-noout")
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .start()
+                .waitFor() == 0
+        } else false
+        if (!validPem) {
+            haproxyPem.delete()
+            run(
+                "openssl", "pkcs12", "-in", server.absolutePath, "-nodes", "-passin", "env:SOA_CERT_PASSWORD",
+                "-out", haproxyPem.absolutePath,
+                environment = mapOf("SOA_CERT_PASSWORD" to "changeit"),
+            )
+        }
+        listOf(server, truststore, haproxyPem).forEach { file ->
+            file.setReadable(false, false)
+            file.setWritable(false, false)
+            check(file.setReadable(true, true) && file.setWritable(true, true)) {
+                "Could not restrict permissions on ${file.absolutePath}"
+            }
         }
     }
 }
@@ -78,7 +123,14 @@ tasks.register<Exec>("lab3StackUp") {
 
 tasks.register<Exec>("lab3StackDown") {
     group = "application"
-    description = "Stops the local Lab 3 stack and removes its disposable PostgreSQL volume."
+    description = "Stops the local Lab 3 containers while preserving database and object-store volumes."
+    workingDir = rootProject.projectDir
+    commandLine("docker", "compose", "-f", "wildfly/compose.yaml", "down")
+}
+
+tasks.register<Exec>("lab3StackReset") {
+    group = "application"
+    description = "Stops the local Lab 3 stack and deletes its disposable database and object-store volumes."
     workingDir = rootProject.projectDir
     commandLine("docker", "compose", "-f", "wildfly/compose.yaml", "down", "-v")
 }

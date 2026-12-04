@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="005-lab3-source-revision-triggers" author="soa" dbms="postgresql">
+        <sql splitStatements="false"><![CDATA[
+            CREATE OR REPLACE FUNCTION s389491.bump_lab3_source_revision()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                UPDATE s389491.lab3_source_revision SET revision = revision + 1 WHERE id = 1;
+                RETURN NULL;
+            END;
+            $$;
+        ]]></sql>
+        <sql>CREATE TRIGGER organizations_lab3_revision AFTER INSERT OR UPDATE OR DELETE ON s389491.organizations FOR EACH STATEMENT EXECUTE FUNCTION s389491.bump_lab3_source_revision()</sql>
+        <sql>CREATE TRIGGER organizations_lab3_revision_truncate AFTER TRUNCATE ON s389491.organizations FOR EACH STATEMENT EXECUTE FUNCTION s389491.bump_lab3_source_revision()</sql>
+        <sql>CREATE TRIGGER employees_lab3_revision AFTER INSERT OR UPDATE OR DELETE ON s389491.employees FOR EACH STATEMENT EXECUTE FUNCTION s389491.bump_lab3_source_revision()</sql>
+        <sql>CREATE TRIGGER employees_lab3_revision_truncate AFTER TRUNCATE ON s389491.employees FOR EACH STATEMENT EXECUTE FUNCTION s389491.bump_lab3_source_revision()</sql>
+    </changeSet>
+</databaseChangeLog>

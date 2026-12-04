@@ -21,6 +21,8 @@ security: []
 tags:
   - name: Directory
     description: Дополнительные операции над организациями
+  - name: Reports
+    description: Асинхронный сценарный расчёт фонда оплаты труда и документооборот
 
 paths:
   /filter/employees/{min-employees-count}/{max-employees-count}:
@@ -181,7 +183,232 @@ paths:
         '404':
           $ref: '#/components/responses/EndpointNotFound'
 
+  /reports/payroll-forecast:
+    post:
+      tags: [Reports]
+      operationId: submitPayrollForecast
+      summary: Поставить расчёт фонда оплаты труда в очередь
+      description: |
+        Создаёт идемпотентную задачу Monte Carlo. Зарплата трактуется как месячная сумма в рублях.
+        Результат является сценарным расчётом на основе переданных допущений, а не статистически
+        обученным прогнозом. Снимок данных организации агрегируется одной внутренней операцией;
+        результат кэшируется по ревизии данных, параметрам и версии алгоритма.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              $ref: '#/components/schemas/PayrollForecastRequest'
+      responses:
+        '202':
+          description: Отчёт принят; опрашивайте URL из заголовка Location
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/ReportSubmission'
+        '400':
+          description: Некорректный XML, параметры или ключ идемпотентности
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Ключ идемпотентности ранее использован с другим запросом
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Нет данных о корректной зарплате для расчёта
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Очередь заполнена
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Не удалось получить агрегированный снимок Organization Service
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /reports/{id}:
+    get:
+      tags: [Reports]
+      operationId: getPayrollForecast
+      summary: Получить состояние и результат расчёта
+      parameters:
+        - $ref: '#/components/parameters/reportId'
+      responses:
+        '200':
+          description: Состояние очереди и, после завершения, результаты по месяцам
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/PayrollReport'
+        '400':
+          description: Некорректный UUID
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+
+  /reports/{id}/file:
+    get:
+      tags: [Reports]
+      operationId: downloadPayrollForecast
+      summary: Скачать PDF или CSV из закрытого S3-хранилища
+      parameters:
+        - $ref: '#/components/parameters/reportId'
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [pdf, csv]
+            default: pdf
+      responses:
+        '200':
+          description: Содержимое отчёта
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Неизвестный формат
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Отчёт ещё не сформирован
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '503':
+          description: S3-хранилище временно недоступно
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /reports/{id}/documents:
+    post:
+      tags: [Reports]
+      operationId: submitReportDocument
+      summary: Передать готовый отчёт в mock-адаптер 1С
+      parameters:
+        - $ref: '#/components/parameters/reportId'
+      responses:
+        '200':
+          description: Документ создан или уже зарегистрирован
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '409':
+          description: Отчёт ещё не завершён
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+
+  /reports/documents/{id}:
+    get:
+      tags: [Reports]
+      operationId: getReportDocument
+      summary: Получить состояние документа
+      parameters:
+        - $ref: '#/components/parameters/documentId'
+      responses:
+        '200':
+          description: Состояние mock-документооборота
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+
+  /reports/documents/{id}/decision:
+    post:
+      tags: [Reports]
+      operationId: recordMock1CDecision
+      summary: Зафиксировать демонстрационное решение mock-адаптера 1С
+      parameters:
+        - $ref: '#/components/parameters/documentId'
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              $ref: '#/components/schemas/DocumentDecision'
+      responses:
+        '200':
+          description: Решение зафиксировано
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '400':
+          description: Допустимы только APPROVED и REJECTED
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Решение уже зафиксировано
+          content:
+            application/xml:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+
 components:
+  parameters:
+    reportId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    documentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
   responses:
     EndpointNotFound:
       description: Запрошенный путь не найден
@@ -300,6 +527,124 @@ components:
             wrapped: false
           items:
             $ref: '#/components/schemas/Organization'
+
+    PayrollForecastRequest:
+      type: object
+      xml:
+        name: payrollForecastRequest
+      required: [months, simulations, annualGrowthPercent, annualVolatilityPercent, seed]
+      properties:
+        months:
+          type: integer
+          minimum: 1
+          maximum: 36
+        simulations:
+          type: integer
+          minimum: 100
+          maximum: 50000
+        annualGrowthPercent:
+          type: number
+          minimum: -100
+          maximum: 200
+        annualVolatilityPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+        seed:
+          type: integer
+          format: int64
+
+    ReportSubmission:
+      type: object
+      xml:
+        name: report
+      required: [id, state, sourceRevision, cached]
+      properties:
+        id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [QUEUED, RUNNING, COMPLETED, FAILED]
+        sourceRevision:
+          type: integer
+          format: int64
+        cached:
+          type: boolean
+
+    PayrollReport:
+      type: object
+      xml:
+        name: report
+      required: [id, state, sourceRevision, cached, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [QUEUED, RUNNING, COMPLETED, FAILED]
+        sourceRevision:
+          type: integer
+          format: int64
+        cached:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        error:
+          type: string
+        result:
+          $ref: '#/components/schemas/PayrollForecastResult'
+
+    PayrollForecastResult:
+      type: object
+      xml:
+        name: result
+      required: [algorithmVersion, disclaimer, source, parameters, points]
+      properties:
+        algorithmVersion:
+          type: string
+        disclaimer:
+          type: string
+        source:
+          type: object
+        parameters:
+          $ref: '#/components/schemas/PayrollForecastRequest'
+        points:
+          type: array
+          items:
+            type: object
+
+    Document:
+      type: object
+      xml:
+        name: document
+      required: [id, reportId, state, externalReference, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        reportId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [SUBMITTED, APPROVED, REJECTED]
+        externalReference:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    DocumentDecision:
+      type: string
+      xml:
+        name: decision
+      enum: [APPROVED, REJECTED]
 
     Error:
       type: object

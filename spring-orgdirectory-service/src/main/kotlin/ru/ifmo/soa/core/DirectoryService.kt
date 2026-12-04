@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service
 class DirectoryFault(val status: Int, override val message: String) : RuntimeException(message)
 
 @Service
-class DirectoryService(private val repository: OrganizationApiRepository) {
+class DirectoryService(private val repository: OrganizationGateway) {
     private val sortable = setOf(
         "id", "name", "coordinates.x", "coordinates.y", "creationDate",
         "annualTurnover", "fullName", "type", "postalAddress.street"
@@ -14,7 +14,7 @@ class DirectoryService(private val repository: OrganizationApiRepository) {
     fun filterByEmployeeCount(minimum: Int, maximum: Int): List<String> {
         if (minimum < 0 || maximum < minimum) throw DirectoryFault(400, "Диапазон количества сотрудников некорректен")
         return guarded {
-            repository.allOrganizations().filter { repository.employeeCount(it.id) in minimum..maximum }.map { it.xml }
+            repository.filterByEmployeeCount(minimum, maximum).map { it.xml }
         }
     }
 

@@ -104,173 +104,43 @@ public enum OrganizationType {
 
 Модель и API должны соответствовать спецификации лабораторной работы №1. У `Organization` в ней нет поля количества сотрудников, а операция второго сервиса `/orgdirectory/filter/employees/{min-employees-count}/{max-employees-count}` использует это число для фильтрации. Реализацию этой операции нужно согласовать со спецификацией Lab 1. Изменения модели `Organization` требуют обновления спецификации.
 
-# WildFly deployment
+# Lab 3 redesign — variant 67332
 
-`./deploy-wildfly.sh` builds and deploys the organization EAR and Spring Boot caller to Helios. All runtime
-files, scripts, TLS material, logs and configuration live in `~/soa-lab2`.
-The React 19 frontend is built with Bun, Vite, shadcn UI components, and
-TanStack Query/Table, then rendered into static HTML and packaged with its assets in `ui.war`.
-React hydrates the initial app shell in the browser for live API interactions.
-The UI follows the [Riso design system](frontend/DESIGN.md), with bundled local fonts.
-It supports organization CRUD, filters for every organization field, sorting,
-pagination, employee management, directory queries, and collection statistics.
-Swagger UI is available at `/ui/docs/`, with both OpenAPI contracts bundled locally.
-WildFly also serves live OpenAPI documents at `/openapi/organizations` and
-`/openapi/orgdirectory`. The SmallRye OpenAPI subsystem serves the explicit XML
-contracts packaged in each service WAR; annotation scanning is disabled because
-the handlers accept raw XML strings.
+Lab 3 keeps the previous XML APIs and adds a bounded payroll report workflow to OrgDirectory. The redesign removes the per-organization employee request loop, snapshots payroll data in one upstream query, queues CPU-heavy scenario calculations, caches results by source revision, and stores private PDF/CSV objects in S3-compatible storage. A mock 1C adapter backed by MinIO demonstrates document submission and a single approval/rejection decision.
 
-`./gradlew uiWar` installs locked frontend dependencies, generates TypeScript
-contracts from both YAML specs, builds the Vite app, and packages `build/libs/ui.war`.
-Build prerequisites are Bun 1.3+ and Java 17+. No JavaScript runtime is needed on
-Helios to serve the frontend. Deployment does not write to `public_html`.
+The local full stack is in `wildfly/compose.yaml`: WildFly, Consul, PostgreSQL, two Spring Boot replicas, HAProxy and MinIO. The Spring replicas share one private MinIO bucket for the report queue, cache, idempotency keys, documents, and report files. `lab3StackDown` and test cleanup stop containers but preserve named volumes; `lab3StackReset` removes both volumes and all local test data.
 
-Frontend development:
+```bash
+./gradlew lab3Bundle
+./gradlew lab3StackUp
+# UI/gateway:          https://localhost:62812/ui/
+# Organization API:    https://localhost:62811/organizations
+# OrgDirectory API:    https://localhost:62812/orgdirectory/...
+./gradlew lab3StackDown
+```
+
+The user interface includes a payroll scenario form, async status polling, CSV/PDF downloads and the mock document workflow. The calculation is explicitly a scenario model: the existing `salary` field has no currency or period metadata, so this version assumes monthly RUB and uses submitted growth/volatility assumptions. It is not a trained statistical forecast.
+
+CI builds and tests each push and pull request. Run the local verification commands separately from deployment. With SSH aliases `helios` and `helios2` configured, `./deploy.sh` builds the release, deploys to both accounts, then runs the live OpenAPI smoke checks over SSH and checks both Consul catalogs. Server TLS keys, database passwords and `.orgdirectory.env` stay on the servers. See the [redesign and deployment guide](docs/lab3-redesign.md) for prerequisites.
+
+The Helios aliases `helios` and `helios2` are separate accounts on the same physical host. WildFly stores organization and employee data in PostgreSQL. Both Spring replicas share the MinIO bucket and HAProxy can route a report flow to either replica. The accounts run independent Consul agents with the same service definitions and health checks. See the [migration instructions](docs/lab3-redesign.md#migrating-existing-orgdirectory-state) before switching an existing installation.
+
+Useful commands:
+
+```bash
+./gradlew test                         # unit tests and base Compose E2E
+./gradlew :e2e-tests:openapiExamples   # contract examples against the Compose stack
+./gradlew :e2e-tests:heliosE2e         # isolated Helios topology and resource budget checks
+./scripts/package-release.sh          # build an immutable tar.gz release
+./deploy.sh                           # build, deploy and run live checks
+```
+
+Frontend development uses Bun 1.3+ and Java 17+:
 
 ```bash
 cd frontend
 bun install --frozen-lockfile
 bun run dev
-# Regenerate types only:
 bun run codegen
-# Build static HTML, JS, CSS, specs, and docs into dist/:
 bun run build
-bun run preview
 ```
-
-Development requests to `/organizations` and `/orgdirectory` are proxied to
-`https://localhost:61811` (including an SSH tunnel). Accept the browser's self-signed
-certificate when accessing a deployed API directly. The Helios deployment builds the UI
-with `VITE_API_BASE=https://$PUBLIC_HOST:61815`, so its requests use the HAProxy gateway
-even though WildFly serves the UI assets. For another frontend host, set `VITE_API_BASE`
-to the API gateway origin.
-The frontend uses the generated schema types from `frontend/src/generated/` and a
-small XML adapter, since these APIs exchange XML rather than JSON.
-
-- UI and Swagger UI: `https://se.ifmo.ru:61815/ui/` and `/ui/docs/`
-- Organization API through the gateway: `https://se.ifmo.ru:61815/organizations`
-- Directory API through the gateway: `https://se.ifmo.ru:61815/orgdirectory/order/name/false`
-- Direct WildFly backend: `https://se.ifmo.ru:61811/organizations`
-
-The HTTPS certificate is self-signed. On Helios, HAProxy accepts both protocols on
-public port 61811: plain HTTP receives a 308 redirect to HTTPS with the same host,
-port, path and query, while TLS passes through to WildFly on localhost:61813.
-Management remains on localhost:61812. The redirect handler is on localhost:61814.
-Both services currently share one WildFly instance; the lab specification's
-requirement for two separate instances is not implemented by this deployment.
-
-## Database configuration
-
-`~/soa-lab2/.env` is a private Bash assignment file (mode 600) loaded by
-`setup-wildfly.sh` on every start. See `wildfly/.env.example` for supported values.
-On the first run only, if credentials are absent, the script reads the existing
-`~/.pgpass` and saves the resulting connection settings to `.env` inside the bundle.
-Later deployments preserve that file. Its values take precedence over environment
-variables; when no file exists, exported `SOA_DB_USER`, `SOA_DB_PASSWORD` and
-`SOA_JDBC_URL` can supply the initial settings instead.
-WildFly's datasource configuration references environment variables rather than
-embedding the database password in XML. Do not commit `.env`.
-
-Hibernate schema generation is disabled. Liquibase only creates missing application
-tables; existing tables are marked as already migrated. Deployment performs no
-DROP, TRUNCATE, data reset, or destructive API tests.
-The current entity mappings and changelogs use the existing `s389491` schema.
-
-Restart or reconfigure on Helios after editing `.env`:
-
-```bash
-cd ~/soa-lab2
-./setup-wildfly.sh
-```
-
-Logs: `~/soa-lab2/logs/wildfly.log`. Startup fails if either API or the UI fails its
-HTTPS check. The server uses `nohup` with detached stdin; if the host stops user
-processes, run the startup script again.
-
-Verify without modifying data:
-
-```bash
-curl -fk https://se.ifmo.ru:61811/organizations
-curl -fk https://se.ifmo.ru:61811/orgdirectory/order/name/false
-curl -fk https://se.ifmo.ru:61811/ui/
-```
-
-If direct access to the port is unavailable, forward it through SSH:
-
-```bash
-ssh -N -L 61811:localhost:61811 helios
-# In another terminal:
-curl -fk https://localhost:61811/organizations
-```
-
-The same tunnel also supports `http://localhost:61811/`: it redirects to
-`https://localhost:61811/`, then the application redirects `/` to `/ui/`.
-
-HAProxy is installed without sudo using `bash wildfly/install-haproxy.sh` (or
-`bash install-haproxy.sh` inside the Helios deployment bundle). Its binary lives
-at `~/.local/bin/haproxy`. To enable this setup, set these values in the private
-deployment `.env` and run `./setup-wildfly.sh`:
-
-```dotenv
-SOA_PROXY_PORT=61811
-SOA_PROXY_REDIRECT_PORT=61814
-SOA_HTTPS_PORT=61813
-SOA_HTTPS_REDIRECT_PORT=61811
-SOA_ORGANIZATION_URL=https://localhost:61813
-```
-
-The startup script validates the proxy configuration before restarting WildFly,
-binds WildFly to loopback, and starts or reloads HAProxy after the backend is ready.
-HAProxy keeps TLS encrypted through to WildFly and does not need a copy of its
-private key. Proxy configuration, PID and logs are under `~/soa-lab2/`.
-
-## Local verification
-
-```bash
-./gradlew e2eTest
-```
-
-This uses the isolated PostgreSQL/WildFly stack in `wildfly/compose.yaml`.
-The local test database is separate from Helios.
-
-## Лабораторная работа №3 (вариант 67352)
-
-Вызываемый сервис собран как EAR из двух модулей: `organization-web.war` с JAX-RS API и `organization-ejb.jar` с моделью, репозиториями и бизнес-логикой. Операции выполняются Stateless Session Beans через удалённый интерфейс `OrganizationRemote`. WildFly назначает им настраиваемый пул `soa-stateless-pool`; размер задаётся через `SOA_EJB_POOL_SIZE` (по умолчанию 20). При старте EJB модуль регистрирует HTTPS адрес Organization Service в Consul и удаляет запись при остановке.
-
-Вызывающий сервис реализован на Spring Boot. `spring-orgdirectory-service` ищет Organization Service через Consul Catalog API, сохраняя `ORGANIZATION_SERVICE_URL` как запасной адрес. Две отдельные копии Spring Boot слушают порты 61813 и 61814; HAProxy балансирует запросы `/orgdirectory/...` по round-robin через HTTPS порт 61815. Все остальные пути, включая Swagger UI и `/organizations`, проксируются в WildFly. Контракт API и клиентские URL Lab 2 сохранены.
-
-Собрать артефакты можно командой `./gradlew lab3Bundle`. Локальный стенд запускается командой `./gradlew lab3StackUp`, останавливается командой `./gradlew lab3StackDown`. В `wildfly/compose.yaml` входят WildFly, Consul, две Spring Boot копии и HAProxy. Доступны Organization Service на `https://localhost:62811`, API каталога через балансировщик на `https://localhost:62812/orgdirectory/...`, экземпляры Spring Boot на `http://localhost:61813` и `http://localhost:61814`, а Consul UI — на `http://localhost:18500/ui/`. Самоподписанный сертификат пробрасывается только локально.
-
-Для развёртывания на Helios `deploy-wildfly.sh` упаковывает EAR и Spring Boot JAR и запускает две копии за HAProxy. На Helios должны быть установлены и запущены Consul Agent на `127.0.0.1:8500` и `haproxy`; адрес, порты, Consul URL и размер пула можно переопределить переменными окружения перед запуском. Конфигурация HAProxy находится в `haproxy/helios.cfg`.
-
-### Helios: Consul and HAProxy discovery
-
-The two Spring callers run under separate accounts: port 61816 under
-`helios` (s389491), and port 61817 under `helios2` (s408614).
-Each caller registers as `soa-orgdirectory` after Spring is ready and
-deregisters during graceful shutdown. Consul checks each caller's HTTP
-`/health` every five seconds. A crashed instance remains registered but
-is excluded from DNS once its check becomes critical.
-
-The private Consul agent exposes its DNS interface on loopback port 61822
-with `only_passing=true`. HAProxy resolves the SRV name
-`_soa-orgdirectory._tcp.service.consul` through that interface and fills
-up to ten backend slots dynamically. SRV responses supply both addresses
-and ports, including multiple callers on the same IP. HAProxy distributes
-traffic across discovered instances using round-robin. Updating the
-registry changes the backend pool without restarting HAProxy.
-
-The full deployment entry point is `./deploy-wildfly.sh`. It starts the
-primary infrastructure, deploys the caller to the second account, and
-starts the primary caller and gateway. `SECOND_HOST` and `SECOND_DIR`
-override the second account's SSH alias and deployment directory.
-
-Health endpoints report application availability and do not query PostgreSQL.
-Consul DNS changes are asynchronous and include health-check and DNS
-refresh delays. With no passing directory instances, the gateway returns 503.
-
-## Дополнительное задание от преподавателя
-
-- OrgDirectory должен выполнять вычислительно затратную (CPU-heavy) работу, например формирование отчётов.
-- Каждый экземпляр OrgDirectory должен использовать S3-хранилище для хранения объектов, в том числе результатов формирования отчётов.
-- Каждый экземпляр OrgDirectory должен уметь получать сохранённые объекты из S3 и отдавать их клиентам.
