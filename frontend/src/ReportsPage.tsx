@@ -33,7 +33,7 @@ export function ReportsPage() {
     onSuccess: (value) => {
       setReportId(value.id);
       setDocumentId("");
-      setNotice(value.cached ? "Matching result loaded from cache." : "Report queued.");
+      setNotice(value.cached ? "Reused a matching report." : "Report queued.");
     },
     onError: (error) => setNotice(error.message),
   });
@@ -55,7 +55,7 @@ export function ReportsPage() {
     mutationFn: () => submitReportDocument(reportId),
     onSuccess: (value) => {
       setDocumentId(value.id);
-      setNotice("Document sent to the mock 1C adapter.");
+      setNotice("Sent to mock 1C.");
       client.invalidateQueries({ queryKey: ["report-document", value.id] });
     },
     onError: (error) => setNotice(error.message),
@@ -102,7 +102,7 @@ export function ReportsPage() {
             <span className="eyebrow-icon"><Activity size={14} /></span> REPORTS & DOCUMENT FLOW
           </div>
           <h1>Payroll scenarios</h1>
-          <p>Queue a bounded forecast, download the result, then send it through the demo document adapter.</p>
+          <p>Generate a payroll forecast. You can download the report or send it to mock 1C.</p>
         </div>
         <span className="endpoint-chip">POST /orgdirectory/reports/payroll-forecast</span>
       </div>
@@ -119,7 +119,7 @@ export function ReportsPage() {
           <div className="panel-head">
             <div>
               <h2>Forecast assumptions</h2>
-              <p>Each submission is idempotent and uses the current source revision.</p>
+              <p>Forecasts use the current data revision. Repeat submissions with the same inputs and revision reuse the report.</p>
             </div>
             <span className="endpoint-chip">XML</span>
           </div>
@@ -161,13 +161,13 @@ export function ReportsPage() {
         <div className="directory-aside">
           <div className="info-card">
             <span className="info-icon"><Activity size={18} /></span>
-            <h3>Scenario, not prediction</h3>
-            <p>Salary values are treated as monthly RUB. The current model has no salary history, so the result uses the submitted growth and volatility assumptions.</p>
+            <h3>How the forecast works</h3>
+            <p>The forecast treats salaries as monthly amounts in rubles. It uses the growth and volatility you enter because it has no salary history.</p>
             <span className="tiny-code">p05 · median · p95</span>
           </div>
           <div className="info-card endpoint-info">
             <span className="info-icon"><RefreshCw size={18} /></span>
-            <h3>Bounded processing</h3>
+            <h3>Report limits</h3>
             <p>At most 36 months, 50,000 scenarios, and 100 queued reports. Each replica runs one CPU worker.</p>
           </div>
         </div>
@@ -241,8 +241,8 @@ export function ReportsPage() {
               <div><span>Document reference</span><strong className="mono">{document.data.externalReference}</strong></div>
               {document.data.state === "SUBMITTED" ? (
                 <div className="report-downloads">
-                  <button className="button primary" onClick={() => decide.mutate("APPROVED")} disabled={decide.isPending}><Check size={15} /> Demo approve</button>
-                  <button className="button secondary" onClick={() => decide.mutate("REJECTED")} disabled={decide.isPending}><X size={15} /> Demo reject</button>
+                  <button className="button primary" onClick={() => decide.mutate("APPROVED")} disabled={decide.isPending}><Check size={15} /> Approve in demo</button>
+                  <button className="button secondary" onClick={() => decide.mutate("REJECTED")} disabled={decide.isPending}><X size={15} /> Reject in demo</button>
                 </div>
               ) : <p className="report-disclaimer">Decision: {document.data.state}</p>}
             </div>

@@ -115,7 +115,7 @@ function App() {
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["organizations"] });
       setEditor(null);
-      setNotice("Organization saved successfully.");
+      setNotice("Organization saved.");
     },
     onError: (error) => setNotice(error.message),
   });
@@ -339,8 +339,8 @@ function App() {
             <CircleHelp size={16} />
           </div>
           <div>
-            <strong>Need a hand?</strong>
-            <span>Explore the API reference</span>
+            <strong>API reference</strong>
+            <span>Open Swagger UI</span>
           </div>
           <ChevronRight size={15} className="muted" />
         </a>
@@ -417,9 +417,6 @@ function App() {
                     COLLECTION
                   </div>
                   <h1>Organizations</h1>
-                  <p>
-                    Manage and explore the organizations in your collection.
-                  </p>
                 </div>
                 <button
                   className="button primary"
@@ -458,8 +455,7 @@ function App() {
               <section className="panel">
                 <div className="panel-head">
                   <div>
-                    <h2>All organizations</h2>
-                    <p>A live view of your organization records</p>
+                    <h2>Organization records</h2>
                   </div>
                   <button
                     className="icon-btn refresh"
@@ -903,7 +899,7 @@ function DirectoryPage() {
           <div className="panel-head">
             <div>
               <h2>Build a query</h2>
-              <p>Choose one of the directory endpoints</p>
+              <p>Choose how to filter or sort organizations.</p>
             </div>
             <span className="endpoint-chip">GET</span>
           </div>
@@ -990,10 +986,9 @@ function DirectoryPage() {
             <span className="info-icon">
               <GitBranch size={18} />
             </span>
-            <h3>Service composition</h3>
+            <h3>Where the data comes from</h3>
             <p>
-              OrgDirectory calls the Organization Service and returns a derived
-              view of the same collection.
+              OrgDirectory gets its records from the Organization Service.
             </p>
             <div className="flow">
               <span>OrgDirectory</span>
@@ -1005,9 +1000,9 @@ function DirectoryPage() {
             <span className="info-icon">
               <CircleHelp size={18} />
             </span>
-            <h3>About employee filtering</h3>
+            <h3>Employee count filter</h3>
             <p>
-              The count range is inclusive. Use whole numbers from zero upward.
+              Both limits are included. Enter zero or a positive whole number.
             </p>
             <span className="tiny-code">
               min-employees-count ≤ count ≤ max-employees-count
@@ -1130,7 +1125,6 @@ function InsightsPage({
             COLLECTION METRICS
           </div>
           <h1>Statistics</h1>
-          <p>Quick aggregates calculated by the Organization Service.</p>
         </div>
         <button className="button secondary" onClick={retry}>
           <RefreshCw size={15} /> Refresh data
