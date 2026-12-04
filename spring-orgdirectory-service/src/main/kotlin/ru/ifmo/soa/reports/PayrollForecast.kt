@@ -107,39 +107,7 @@ class PayrollForecastEngine {
         }
     }.toByteArray(Charsets.UTF_8)
 
-    fun pdf(result: PayrollForecastResult): ByteArray {
-        val document = org.apache.pdfbox.pdmodel.PDDocument()
-        document.use {
-            val page = org.apache.pdfbox.pdmodel.PDPage(org.apache.pdfbox.pdmodel.common.PDRectangle.LETTER)
-            document.addPage(page)
-            org.apache.pdfbox.pdmodel.PDPageContentStream(document, page).use { content ->
-                content.beginText()
-                content.setFont(
-                    org.apache.pdfbox.pdmodel.font.PDType1Font(org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA),
-                    9f,
-                )
-                content.newLineAtOffset(36f, 740f)
-                val lines = buildList {
-                    add("Payroll scenario report")
-                    add("Assumption: salary values are monthly RUB.")
-                    add("This is an assumption-based scenario, not a statistically trained forecast.")
-                    add("Source revision: ${result.source.revision}; organizations: ${result.source.organizationCount}.")
-                    add("Employees: ${result.source.employeeCount}; priced: ${result.source.employeesWithSalary}; missing salary: ${result.source.employeesWithoutSalary}; invalid salary: ${result.source.employeesWithInvalidSalary}.")
-                    add("Baseline monthly payroll RUB: ${format(result.source.monthlyPayrollRub)}.")
-                    add("Annual growth: ${format(result.parameters.annualGrowthPercent)}%; volatility: ${format(result.parameters.annualVolatilityPercent)}%; simulations: ${result.parameters.simulations}.")
-                    add("")
-                    add("Month | Mean RUB | P05 RUB | Median RUB | P95 RUB")
-                    result.points.forEach { add("${it.month} | ${format(it.meanRub)} | ${format(it.p05Rub)} | ${format(it.medianRub)} | ${format(it.p95Rub)}") }
-                }
-                for (line in lines) {
-                    content.showText(line.toPdfAscii())
-                    content.newLineAtOffset(0f, -14f)
-                }
-                content.endText()
-            }
-            return java.io.ByteArrayOutputStream().also(document::save).toByteArray()
-        }
-    }
+    fun pdf(result: PayrollForecastResult): ByteArray = PayrollReportPdf.render(result)
 
     private fun percentile(sorted: DoubleArray, fraction: Double): Double {
         if (sorted.isEmpty()) return 0.0
@@ -152,7 +120,4 @@ class PayrollForecastEngine {
     private fun format(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
 
     private fun csvField(value: String): String = "\"${value.replace("\"", "\"\"")}\""
-
-    private fun String.toPdfAscii(): String = map { if (it.code in 32..126) it else '?' }
-        .joinToString("").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 }

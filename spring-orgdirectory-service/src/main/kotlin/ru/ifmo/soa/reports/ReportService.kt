@@ -56,7 +56,7 @@ class ReportService(
             throw ReportFault(422, "Нет сотрудников с корректной зарплатой для построения сценария")
         }
         val snapshotJson = json.writeValueAsString(snapshot)
-        val cacheKey = sha256("$PAYROLL_ALGORITHM_VERSION|${snapshot.revision}|$requestJson")
+        val cacheKey = sha256("$PAYROLL_ALGORITHM_VERSION|${PayrollReportPdf.FORMAT_VERSION}|${snapshot.revision}|$requestJson")
         val (stored, _) = store.enqueue(
             UUID.randomUUID(), key, requestHash, cacheKey, snapshot.revision, requestJson, snapshotJson,
         )
