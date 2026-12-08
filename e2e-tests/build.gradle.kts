@@ -16,7 +16,7 @@ val composeFile = "wildfly/compose.yaml"
 val stackUp = tasks.register<Exec>("stackUp") {
     group = "verification"
     description = "Builds and starts the WildFly verification stack with Docker Compose."
-    dependsOn(":uiWar", ":copyPostgresDriver", ":generateTls", ":organizationEar", ":orgdirectory-service:war", ":spring-orgdirectory-service:bootJar")
+    dependsOn(":uiWar", ":copyPostgresDriver", ":generateTls", ":organizationEar", ":orgdirectory-service:war", ":spring-orgdirectory-service:bootJar", ":mulePackage")
     workingDir = rootProject.projectDir
     commandLine("docker", "compose", "-f", composeFile, "up", "-d", "--build", "--wait")
     finalizedBy("stackDown")

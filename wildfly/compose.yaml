@@ -136,6 +136,8 @@ services:
       ORGDIR_S3_BUCKET: soa-reports
       REPORT_WORKER_ENABLED: "true"
     depends_on:
+      orgdirectory1:
+        condition: service_healthy
       app:
         condition: service_healthy
       consul:
@@ -153,6 +155,24 @@ services:
       retries: 24
       start_period: 3m
 
+  mule:
+    build:
+      context: ..
+      dockerfile: mule/Dockerfile
+    depends_on:
+      orgdirectory1:
+        condition: service_healthy
+    mem_limit: 896m
+    pids_limit: 128
+    ports:
+      - "127.0.0.1:61819:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -Eq ':1F91[[:space:]]+[^[:space:]]+[[:space:]]+0A([[:space:]]|$)' /proc/net/tcp /proc/net/tcp6"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 2m
+
   haproxy:
     image: haproxy:3.1-alpine
     # The local TLS key is mounted read-only and generated with mode 0600.
@@ -161,6 +181,8 @@ services:
       - ../haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ../tls/haproxy.pem:/usr/local/etc/haproxy/haproxy.pem:ro
     depends_on:
+      mule:
+        condition: service_healthy
       orgdirectory1:
         condition: service_healthy
       orgdirectory2:

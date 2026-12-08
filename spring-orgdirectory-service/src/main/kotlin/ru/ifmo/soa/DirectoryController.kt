@@ -4,29 +4,21 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
 import ru.ifmo.soa.core.DirectoryFault
-import ru.ifmo.soa.core.DirectoryService
+import ru.ifmo.soa.soap.DirectorySoapClient
 
 @RestController
-class DirectoryController(private val service: DirectoryService) {
+class DirectoryController(private val soap: DirectorySoapClient) {
     @GetMapping("/filter/employees/{min-employees-count}/{max-employees-count}", produces = [MediaType.APPLICATION_XML_VALUE])
     fun filter(
         @PathVariable("min-employees-count") minimum: Int,
         @PathVariable("max-employees-count") maximum: Int
-    ): ResponseEntity<String> = api {
-        organizationList(service.filterByEmployeeCount(minimum, maximum))
-    }
+    ): ResponseEntity<String> = api { soap.filter(minimum, maximum) }
 
     @GetMapping("/order/{param-name}/{desc}", produces = [MediaType.APPLICATION_XML_VALUE])
     fun order(
         @PathVariable("param-name") field: String,
         @PathVariable("desc") descending: String
-    ): ResponseEntity<String> = api { organizationList(service.order(field, descending)) }
-
-    private fun organizationList(items: List<String>) = buildString {
-        append("<organizations><total>").append(items.size).append("</total>")
-        items.forEach(::append)
-        append("</organizations>")
-    }
+    ): ResponseEntity<String> = api { soap.order(field, descending) }
 
     private fun api(block: () -> String): ResponseEntity<String> = try {
         ResponseEntity.ok().contentType(MediaType.APPLICATION_XML).body(block())

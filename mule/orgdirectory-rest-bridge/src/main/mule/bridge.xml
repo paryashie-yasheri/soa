@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:wsc="http://www.mulesoft.org/schema/mule/wsc"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/wsc http://www.mulesoft.org/schema/mule/wsc/current/mule-wsc.xsd">
+
+    <global-property name="http.port" value="8081" />
+    <global-property name="soap.wsdl" value="http://orgdirectory1:8080/services/OrgDirectory?wsdl" />
+    <global-property name="soap.address" value="http://orgdirectory1:8080/services/OrgDirectory" />
+
+    <http:listener-config name="RestListener">
+        <http:listener-connection host="0.0.0.0" port="${http.port}" />
+    </http:listener-config>
+    <wsc:config name="DirectorySoap">
+        <wsc:connection wsdlLocation="${soap.wsdl}" service="OrgDirectoryService"
+                        port="OrgDirectoryPort" address="${soap.address}" />
+    </wsc:config>
+
+    <flow name="filterEmployees">
+        <http:listener config-ref="RestListener" path="/filter/employees/{minimum}/{maximum}" allowedMethods="GET">
+            <http:response statusCode="#[vars.httpStatus default 200]" />
+        </http:listener>
+        <set-payload mimeType="application/xml" value="#[ '&lt;dir:filterByEmployeeCount xmlns:dir=\'http://soa.ifmo.ru/orgdirectory/soap\'&gt;&lt;minimum&gt;' ++ attributes.uriParams.minimum ++ '&lt;/minimum&gt;&lt;maximum&gt;' ++ attributes.uriParams.maximum ++ '&lt;/maximum&gt;&lt;/dir:filterByEmployeeCount&gt;' ]" />
+        <wsc:consume config-ref="DirectorySoap" operation="filterByEmployeeCount">
+            <wsc:message><wsc:body>#[payload]</wsc:body></wsc:message>
+        </wsc:consume>
+        <set-payload value="#[%dw 2.0 ns dir http://soa.ifmo.ru/orgdirectory/soap --- payload.body.dir#filterByEmployeeCountResponse.return]" mimeType="application/xml" />
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="orderOrganizations">
+        <http:listener config-ref="RestListener" path="/order/{field}/{descending}" allowedMethods="GET">
+            <http:response statusCode="#[vars.httpStatus default 200]" />
+        </http:listener>
+        <set-payload mimeType="application/xml" value="#[ '&lt;dir:order xmlns:dir=\'http://soa.ifmo.ru/orgdirectory/soap\'&gt;&lt;field&gt;' ++ attributes.uriParams.field ++ '&lt;/field&gt;&lt;descending&gt;' ++ attributes.uriParams.descending ++ '&lt;/descending&gt;&lt;/dir:order&gt;' ]" />
+        <wsc:consume config-ref="DirectorySoap" operation="order">
+            <wsc:message><wsc:body>#[payload]</wsc:body></wsc:message>
+        </wsc:consume>
+        <set-payload value="#[%dw 2.0 ns dir http://soa.ifmo.ru/orgdirectory/soap --- payload.body.dir#orderResponse.return]" mimeType="application/xml" />
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+</mule>

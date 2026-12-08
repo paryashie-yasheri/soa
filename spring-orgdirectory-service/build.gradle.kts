@@ -11,6 +11,8 @@ dependencies {
     implementation(platform("org.springframework.boot:spring-boot-dependencies:3.4.4"))
     implementation("org.springframework.boot:spring-boot-starter-web:3.4.4")
     implementation("org.springframework.boot:spring-boot-starter-jdbc:3.4.4")
+    implementation("org.apache.cxf:cxf-spring-boot-starter-jaxws:4.1.1")
+    runtimeOnly("com.sun.xml.messaging.saaj:saaj-impl:3.0.4")
     implementation("org.liquibase:liquibase-core")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation(platform("software.amazon.awssdk:bom:2.55.8"))

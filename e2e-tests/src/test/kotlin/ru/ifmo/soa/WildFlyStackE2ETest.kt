@@ -131,6 +131,29 @@ class WildFlyStackE2ETest {
     }
 
     @Test
+    fun `directory service publishes and executes its SOAP contract`() {
+        val soapEndpoint = "http://localhost:61813/services/OrgDirectory"
+        val wsdl = HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI.create("$soapEndpoint?wsdl")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        )
+        assertEquals(200, wsdl.statusCode())
+        assertTrue(wsdl.body().contains("OrgDirectoryPort"))
+
+        val envelope = """<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:dir="http://soa.ifmo.ru/orgdirectory/soap"><soap:Header/><soap:Body><dir:order><field>id</field><descending>false</descending></dir:order></soap:Body></soap:Envelope>"""
+        val response = HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI.create(soapEndpoint))
+                .header("Content-Type", "text/xml; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(envelope))
+                .build(),
+            HttpResponse.BodyHandlers.ofString()
+        )
+        assertEquals(200, response.statusCode(), response.body())
+        assertTrue(response.body().contains("orderResponse"))
+        assertTrue(response.body().contains("&lt;organizations&gt;") || response.body().contains("<organizations>"))
+    }
+
+    @Test
     fun `payroll reports are bounded asynchronous cached and stored as private PDF and CSV`() {
         val organizationId = create("Payroll", 100)
         request("POST", "$api/organizations/$organizationId/employees", employee("Ada"), 201)

@@ -1,0 +1,10 @@
+{
+  "minMuleVersion": "4.9.0",
+  "requiredProduct": "MULE",
+  "configs": ["bridge.xml"],
+  "javaSpecificationVersions": ["17"],
+  "classLoaderModelLoaderDescriptor": {
+    "id": "mule",
+    "attributes": {}
+  }
+}
