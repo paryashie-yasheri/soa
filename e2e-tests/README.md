@@ -65,3 +65,20 @@ It opens a temporary loopback SSH forward, verifies TLS with the Helios
 certificate, compares both bundled OpenAPI contracts and the WildFly
 generated document, and checks representative GET responses and XML errors.
 The full example suite uses disposable data and controlled failures in Compose.
+
+### Two-server Consul experiment
+
+Run the Helios suite with a shared two-server Consul cluster on the simulated
+Helios host.
+
+```bash
+HELIOS_CONSUL_CLUSTER=1 ./gradlew :e2e-tests:heliosE2e
+```
+
+The secondary joins the primary's Serf LAN port. The primary registers the
+services, and both servers answer from the same Raft-backed catalog. The test
+checks membership, the two Raft voters, service discovery, reports and documents,
+and recovery after restarting either Consul process. It also checks that
+stopping either voter prevents strongly consistent catalog reads until quorum
+returns. The regular E2E command still checks discovery with either independent
+agent stopped.

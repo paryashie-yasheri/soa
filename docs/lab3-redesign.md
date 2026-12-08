@@ -16,16 +16,16 @@ flowchart LR
       wildfly["WildFly · 127.0.0.1:61813<br/>Organization Service and React UI"]
       caller1["OrgDirectory replica 1<br/>127.0.0.1:61816"]
       minio[("MinIO · 127.0.0.1:61823<br/>soa-reports bucket")]
-      consul1["Consul · 127.0.0.1<br/>HTTP 61818 · DNS 61822"]
+      consul1["Standalone Consul · 127.0.0.1<br/>HTTP 61818 · DNS 61822"]
     end
 
     subgraph secondary["helios2 · s408614"]
       caller2["OrgDirectory replica 2<br/>127.0.0.1:61817"]
-      consul2["Consul · 127.0.0.1<br/>HTTP 61825 · DNS 61829"]
+      consul2["Standalone Consul · 127.0.0.1<br/>HTTP 61825 · DNS 61829"]
     end
-  end
 
-  postgres[("PostgreSQL · pg:5432<br/>studs database · s389491 schema")]
+    postgres[("PostgreSQL · pg:5432<br/>studs database · s389491 schema")]
+  end
 
   browser -->|"HTTPS"| gateway
   gateway -->|"/organizations and /ui/"| wildfly
@@ -47,7 +47,7 @@ flowchart LR
 
 [Mermaid source](diagram/helios.mmd)
 
-`helios` and `helios2` are separate Unix accounts on one physical Helios machine. Both Spring JVMs use the same private MinIO bucket. HAProxy can route report and document requests to either replica. WildFly uses the PostgreSQL schema of `s389491`. Both Consul agents independently health-check the services and share the same host and reboot schedule. A registered address of `127.0.0.1` is valid only on this host.
+`helios` and `helios2` are separate Unix accounts on one physical Helios machine. Both Spring JVMs use the same private MinIO bucket. HAProxy can route report and document requests to either replica. WildFly uses the PostgreSQL schema of `s389491`. Each Consul agent runs its own catalog and checks the same services. HAProxy and OrgDirectory can still discover services when either agent stops. A registered address of `127.0.0.1` is valid only on this host.
 
 The public Lab 2 URLs, methods, XML payloads and status codes remain intact. The UI is served from WildFly at `/ui/`; the gateway sends directory and report paths to Spring after removing `/orgdirectory`.
 

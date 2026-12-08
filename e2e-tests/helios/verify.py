@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
+import os
 import shutil
 import ssl
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 
 GATEWAY = 61815
 CONSUL = 61818
+CLUSTERED_CONSUL = os.environ.get("HELIOS_CONSUL_CLUSTER") == "1"
 CALLERS = {"soa-orgdirectory-1": 61816, "soa-orgdirectory-2": 61817}
 TLS = ssl.create_default_context(cafile="/server.crt")
 REPORTS = "/orgdirectory/reports"
@@ -21,11 +23,11 @@ SCENARIO = (
 )
 
 
-def request(port, path, status=200, *, method="GET", body=None, headers=None, tls=False, host="localhost"):
+def request(port, path, status=200, *, method="GET", body=None, headers=None, tls=False, host="localhost", timeout=5):
     if tls:
-        conn = http.client.HTTPSConnection(host, port, context=TLS, timeout=5)
+        conn = http.client.HTTPSConnection(host, port, context=TLS, timeout=timeout)
     else:
-        conn = http.client.HTTPConnection(host, port, timeout=5)
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
     request_headers = dict(headers or {})
     if body is not None:
         request_headers["Content-Type"] = "application/xml"
@@ -69,9 +71,41 @@ def expect_no_passing(service):
     assert not passing(service), service
 
 
-def maintenance(service_id, enabled, ports=(CONSUL, 61825)):
+def maintenance(service_id, enabled, ports=None):
+    if ports is None:
+        ports = (CONSUL,) if CLUSTERED_CONSUL else (CONSUL, 61825)
     for port in ports:
         request(port, f"/v1/agent/service/maintenance/{service_id}?enable={str(enabled).lower()}", method="PUT")
+
+
+def verify_raft_cluster():
+    peers = []
+    for port in (CONSUL, 61825):
+        members = json.loads(request(port, "/v1/agent/members")[0])
+        assert {member["Name"] for member in members if member["Status"] == 1} == {
+            "soa-lab3", "soa-lab3-secondary",
+        }
+        config = json.loads(request(port, "/v1/operator/raft/configuration")[0])
+        servers = config["Servers"]
+        assert len(servers) == 2 and all(server["Voter"] for server in servers), config
+        leaders = [server["Node"] for server in servers if server["Leader"]]
+        assert len(leaders) == 1, config
+        peers.extend(leaders)
+        assert passing("soa-orgdirectory", port) == CALLERS
+        assert passing("soa-organizations", port) == {"soa-organizations": 61813}
+        assert passing("soa-minio", port) == {"soa-minio": 61823}
+    assert peers[0] == peers[1], peers
+
+
+def verify_quorum_lost(survivor):
+    def unavailable():
+        leader = json.loads(request(survivor, "/v1/status/leader")[0])
+        assert leader == "", leader
+        request(survivor, "/v1/health/service/soa-orgdirectory?passing=true&consistent", 500, timeout=20)
+        request(survivor, "/v1/health/service/soa-organizations?passing=true&index=0&wait=30s", 500, timeout=20)
+
+    eventually("loss of leader and HTTP service discovery", unavailable)
+    print(f"Consul :{survivor} lost quorum and HTTP service discovery with its peer down")
 
 
 def verify_consul_outage(failed, survivor):
@@ -175,6 +209,9 @@ def verify():
     eventually("both passing callers", lambda: expect_callers(CALLERS), timeout=180)
     assert list(passing("soa-organizations").values()) == [61813]
     assert list(passing("soa-minio").values()) == [61823]
+    if CLUSTERED_CONSUL:
+        eventually("shared Serf membership and Raft catalog", verify_raft_cluster)
+        print("Both agents see the same two voters, leader, and service catalog")
     eventually("both routes installed in HAProxy", lambda: gateway("/_ready"))
 
     print("Checking HTTPS routing, the legacy redirect and XML APIs")
@@ -286,5 +323,11 @@ def verify():
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         verify()
+    elif sys.argv[1] == "quorum-lost":
+        verify_quorum_lost(int(sys.argv[2]))
+    elif sys.argv[1] == "quorum-restored":
+        eventually("both Raft voters and the shared catalog to recover", verify_raft_cluster)
+        eventually("gateway discovery to recover", lambda: gateway("/_ready"))
+        print("Raft quorum and gateway discovery recovered")
     else:
         verify_consul_outage(*map(int, sys.argv[1:]))

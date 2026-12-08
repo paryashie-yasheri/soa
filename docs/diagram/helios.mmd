@@ -7,16 +7,16 @@ flowchart LR
       wildfly["WildFly · 127.0.0.1:61813<br/>Organization Service and React UI"]
       caller1["OrgDirectory replica 1<br/>127.0.0.1:61816"]
       minio[("MinIO · 127.0.0.1:61823<br/>soa-reports bucket")]
-      consul1["Consul · 127.0.0.1<br/>HTTP 61818 · DNS 61822"]
+      consul1["Standalone Consul · 127.0.0.1<br/>HTTP 61818 · DNS 61822"]
     end
 
     subgraph secondary["helios2 · s408614"]
       caller2["OrgDirectory replica 2<br/>127.0.0.1:61817"]
-      consul2["Consul · 127.0.0.1<br/>HTTP 61825 · DNS 61829"]
+      consul2["Standalone Consul · 127.0.0.1<br/>HTTP 61825 · DNS 61829"]
     end
-  end
 
-  postgres[("PostgreSQL · pg:5432<br/>studs database · s389491 schema")]
+    postgres[("PostgreSQL · pg:5432<br/>studs database · s389491 schema")]
+  end
 
   browser -->|"HTTPS"| gateway
   gateway -->|"/organizations and /ui/"| wildfly

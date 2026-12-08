@@ -1,0 +1,58 @@
+@startuml
+title UML deployment — Lab 3 on Helios
+left to right direction
+skinparam shadowing false
+skinparam defaultFontName DejaVu Sans
+skinparam linetype ortho
+
+node "Client workstation" <<device>> {
+  node "Web browser" <<executionEnvironment>> as browser
+}
+
+node "Helios\nhelios.cs.ifmo.ru" <<device>> {
+  frame "Unix account: helios (s389491)" {
+    node "HAProxy\nHTTPS :61815" <<executionEnvironment>> as gateway
+    node "WildFly\n127.0.0.1:61813" <<executionEnvironment>> as wildfly {
+      artifact "organization-service.ear" as ear
+      artifact "ui.war" as ui
+    }
+    node "Spring Boot JVM 1\n127.0.0.1:61816" <<executionEnvironment>> as spring1 {
+      artifact "spring-orgdirectory-service.jar" as jar1
+    }
+    node "MinIO\n127.0.0.1:61823" <<executionEnvironment>> as minio {
+      artifact "soa-reports bucket\nShared queue, state and files" as bucket
+    }
+    node "Consul agent 1\nHTTP :61818 / DNS :61822" <<executionEnvironment>> as consul1
+  }
+  frame "Unix account: helios2 (s408614)" {
+    node "Spring Boot JVM 2\n127.0.0.1:61817" <<executionEnvironment>> as spring2 {
+      artifact "spring-orgdirectory-service.jar" as jar2
+    }
+    node "Consul agent 2\nHTTP :61825 / DNS :61829" <<executionEnvironment>> as consul2
+  }
+}
+
+node "PostgreSQL\npg:5432 / studs" <<executionEnvironment>> as postgres
+
+browser -- gateway : HTTPS
+gateway -- wildfly : HTTPS /ui/, /organizations
+gateway -- spring1 : HTTP /orgdirectory/*\nround robin
+gateway -- spring2 : HTTP /orgdirectory/*\nround robin
+spring1 -- wildfly : HTTPS
+spring2 -- wildfly : HTTPS
+spring1 -- minio : S3 API
+spring2 -- minio : S3 API
+wildfly -- postgres : JDBC
+gateway ..> consul1 : DNS SRV
+gateway ..> consul2 : DNS SRV
+spring1 ..> consul1 : HTTP discovery
+spring1 ..> consul2
+spring2 ..> consul2 : HTTP discovery
+spring2 ..> consul1
+
+legend bottom
+  Solid line: runtime communication path
+  Dashed arrow: service discovery
+  Both Unix accounts share the same physical host and loopback interface.
+endlegend
+@enduml

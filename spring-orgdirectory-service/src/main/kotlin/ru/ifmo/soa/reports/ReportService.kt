@@ -109,6 +109,8 @@ class ReportService(
         return documents.submit(reportId, reference).toView()
     }
 
+    fun pendingDocuments(): List<DocumentStatus> = documents.pending().map { it.toView() }
+
     fun document(id: UUID): DocumentStatus =
         (documents.find(id) ?: throw ReportFault(404, "Документ не найден")).toView()
 

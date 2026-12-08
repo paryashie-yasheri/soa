@@ -1,0 +1,43 @@
+digraph helios {
+  graph [fontname="Liberation Sans", ranksep=0.66, nodesep=0.40, bgcolor="transparent", compound=true];
+  node [shape=box, style=rounded, fontname="Liberation Sans", fontsize=13, margin="0.15,0.10"];
+  edge [fontname="Liberation Sans", fontsize=11, arrowsize=0.65];
+
+  browser [label="Браузер"];
+  db [shape=cylinder, label="PostgreSQL · pg:5432\nбаза studs"];
+  subgraph cluster_helios {
+    label="helios.cs.ifmo.ru · общий loopback";
+    margin=16;
+    subgraph cluster_primary {
+      label="Аккаунт helios";
+      margin=14;
+      gateway [label="HAProxy\nHTTPS 61815 · legacy 61811"];
+      spring1 [label="OrgDirectory 1 · 61816"];
+      wildfly [label="WildFly · 61813\nOrganization Service и UI"];
+      consul1 [label="Consul 1\nHTTP 61818 · DNS 61822"];
+      s3 [shape=cylinder, label="MinIO · 61823\nобщий бакет"];
+    }
+    subgraph cluster_secondary {
+      label="Аккаунт helios2";
+      margin=14;
+      spring2 [label="OrgDirectory 2 · 61817"];
+      consul2 [label="Consul 2\nHTTP 61825 · DNS 61829"];
+    }
+
+    gateway -> spring1;
+    gateway -> spring2 [label="/orgdirectory/"];
+    gateway -> wildfly [label="HTTPS"];
+    spring1 -> s3;
+    spring2 -> s3;
+    spring1 -> wildfly;
+    spring2 -> wildfly;
+    gateway -> consul1 [style=dashed];
+    gateway -> consul2 [style=dashed];
+    spring1 -> consul1 [style=dashed];
+    spring1 -> consul2 [style=dashed];
+    spring2 -> consul1 [style=dashed];
+    spring2 -> consul2 [style=dashed];
+  }
+  browser -> gateway [label="HTTPS"];
+  wildfly -> db [label="JDBC"];
+}

@@ -62,6 +62,12 @@ object ReportXmlCodec {
         append("</report>")
     }
 
+    fun documents(values: List<DocumentStatus>) = buildString {
+        append("<documents>")
+        values.forEach { append(document(it)) }
+        append("</documents>")
+    }
+
     fun document(value: DocumentStatus) = buildString {
         append("<document><id>").append(value.id).append("</id><reportId>").append(value.reportId)
         append("</reportId><state>").append(esc(value.state)).append("</state><externalReference>")

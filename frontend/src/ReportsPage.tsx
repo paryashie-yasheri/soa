@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Check, Download, FileText, RefreshCw, Send, X } from "lucide-react";
 import {
   decideReportDocument,
   getPayrollReport,
   getReportDocument,
+  listPendingReportDocuments,
   openPayrollReportFile,
   submitPayrollForecast,
   submitReportDocument,
@@ -27,6 +28,16 @@ export function ReportsPage() {
   const [documentId, setDocumentId] = useState("");
   const [notice, setNotice] = useState("");
   const client = useQueryClient();
+  const documentPanel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (documentId) documentPanel.current?.focus();
+  }, [documentId]);
+
+  const pendingDocuments = useQuery({
+    queryKey: ["pending-report-documents"],
+    queryFn: listPendingReportDocuments,
+  });
 
   const submit = useMutation({
     mutationFn: (input: PayrollForecastInput) => submitPayrollForecast(input),
@@ -56,6 +67,7 @@ export function ReportsPage() {
     onSuccess: (value) => {
       setDocumentId(value.id);
       setNotice("Sent to mock 1C.");
+      client.invalidateQueries({ queryKey: ["pending-report-documents"] });
       client.invalidateQueries({ queryKey: ["report-document", value.id] });
     },
     onError: (error) => setNotice(error.message),
@@ -66,6 +78,7 @@ export function ReportsPage() {
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["report-document", documentId] });
       setNotice("Mock 1C decision recorded.");
+      client.invalidateQueries({ queryKey: ["pending-report-documents"] });
     },
     onError: (error) => setNotice(error.message),
   });
@@ -113,6 +126,42 @@ export function ReportsPage() {
           <button aria-label="Dismiss notification" onClick={() => setNotice("")}><X size={15} /></button>
         </div>
       )}
+
+      <section className="panel results-panel report-result-panel">
+        <div className="panel-head">
+          <h2>Documents awaiting approval</h2>
+          <button className="button secondary" onClick={() => pendingDocuments.refetch()} disabled={pendingDocuments.isFetching}>
+            <RefreshCw size={15} /> Refresh
+          </button>
+        </div>
+        {pendingDocuments.isPending && <p>Loading documents…</p>}
+        {pendingDocuments.isError && <p className="report-error">{pendingDocuments.error.message}</p>}
+        {pendingDocuments.data?.length === 0 && <p>No documents awaiting approval.</p>}
+        {!!pendingDocuments.data?.length && (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Document</th><th>Submitted</th><th>Action</th></tr></thead>
+              <tbody>
+                {pendingDocuments.data.map((item) => (
+                  <tr key={item.id}>
+                    <td className="mono">{item.externalReference}</td>
+                    <td>{new Date(item.createdAt).toLocaleString()}</td>
+                    <td>
+                      <button className="button secondary" onClick={() => {
+                        setReportId(item.reportId);
+                        setDocumentId(item.id);
+                        setNotice("");
+                      }}>
+                        Open document
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <div className="directory-grid report-grid">
         <section className="panel query-panel">
@@ -230,7 +279,7 @@ export function ReportsPage() {
       )}
 
       {documentId && (
-        <section className="panel results-panel document-panel">
+        <section className="panel results-panel document-panel" ref={documentPanel} tabIndex={-1}>
           <div className="panel-head">
             <div><h2>Document workflow</h2><p>Mock adapter for a future 1C integration</p></div>
             <span className="status-pill"><i /> {document.data?.state ?? "Loading"}</span>

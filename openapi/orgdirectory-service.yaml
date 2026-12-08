@@ -341,6 +341,26 @@ paths:
         '404':
           $ref: '#/components/responses/EndpointNotFound'
 
+  /reports/documents/pending:
+    get:
+      tags: [Reports]
+      operationId: listPendingReportDocuments
+      summary: Получить документы, ожидающие согласования
+      responses:
+        '200':
+          description: Документы в статусе SUBMITTED, начиная с самых ранних
+          content:
+            application/xml:
+              schema:
+                type: object
+                xml:
+                  name: documents
+                properties:
+                  document:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Document'
+
   /reports/documents/{id}:
     get:
       tags: [Reports]

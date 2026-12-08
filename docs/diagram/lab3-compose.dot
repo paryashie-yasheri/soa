@@ -1,0 +1,33 @@
+digraph compose {
+  graph [fontname="Liberation Sans", ranksep=0.58, nodesep=0.32, bgcolor="transparent"];
+  node [shape=box, style=rounded, fontname="Liberation Sans", fontsize=13, margin="0.15,0.10"];
+  edge [fontname="Liberation Sans", fontsize=11, arrowsize=0.65];
+
+  browser [label="Браузер"];
+  subgraph cluster_compose {
+    label="Сеть Docker Compose (soa-lab3)";
+    margin=14;
+    gateway [label="HAProxy\nвход localhost:62812"];
+    spring1 [label="OrgDirectory 1\norgdirectory1:8080\nпорт хоста 61813"];
+    spring2 [label="OrgDirectory 2\norgdirectory2:8080\nпорт хоста 61814"];
+    wildfly [label="WildFly · app:61811\nOrganization Service и UI\nпорт хоста 62811"];
+    consul [label="Consul · consul:8500\nпорт хоста 18500"];
+    s3 [shape=cylinder, label="MinIO · minio:9000\nпорт хоста 19000"];
+    db [shape=cylinder, label="PostgreSQL · db:5432\nпорт хоста 15432"];
+
+    {rank=same; spring1; spring2;}
+    {rank=same; consul; s3; wildfly;}
+    gateway -> spring1 [label="/orgdirectory/"];
+    gateway -> spring2 [label="/orgdirectory/"];
+    gateway -> wildfly [label="прочие пути\nHTTPS"];
+    spring1 -> consul [style=dashed];
+    spring2 -> consul [style=dashed];
+    spring1 -> s3;
+    spring2 -> s3;
+    spring1 -> wildfly;
+    spring2 -> wildfly;
+    wildfly -> consul [style=dashed, constraint=false];
+    wildfly -> db [label="JDBC"];
+  }
+  browser -> gateway [label="HTTPS"];
+}

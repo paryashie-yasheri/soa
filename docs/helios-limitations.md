@@ -13,8 +13,8 @@ One HAProxy process serves the HTTPS gateway on `61815` and the optional legacy 
 redirects HTTP to the gateway and passes TLS through to WildFly on
 `127.0.0.1:61813`. Spring listens on loopback ports `61816` and `61817`.
 Primary Consul HTTP and DNS use `61818` and `61822`. Secondary Consul HTTP and
-DNS use `61825` and `61829`. Consul also uses TCP/UDP ports within each
-agent's respective range, `61818–61822` and `61825–61829`. MinIO uses `61823`.
+DNS use `61825` and `61829`. Server RPC uses `61819` and `61826`, and
+LAN gossip uses `61820` and `61827`. WAN gossip is disabled. MinIO uses `61823`.
 
 The two agents run independent single-node catalogs from the same service
 definitions and perform their own health checks. This lets discovery continue

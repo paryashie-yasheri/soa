@@ -63,6 +63,12 @@ class ReportController(private val service: ReportService) {
             .body(ReportXmlCodec.document(service.submitToDocumentFlow(parseUuid(id))))
     }
 
+    @GetMapping("/documents/pending", produces = [MediaType.APPLICATION_XML_VALUE])
+    fun pendingDocuments(): ResponseEntity<*> = api {
+        ResponseEntity.ok().contentType(MediaType.APPLICATION_XML)
+            .body(ReportXmlCodec.documents(service.pendingDocuments()))
+    }
+
     @GetMapping("/documents/{id}", produces = [MediaType.APPLICATION_XML_VALUE])
     fun document(@PathVariable id: String): ResponseEntity<*> = api {
         ResponseEntity.ok().contentType(MediaType.APPLICATION_XML)

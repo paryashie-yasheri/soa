@@ -5,6 +5,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="soa-helios-e2e-$$-$RANDOM"
 export HELIOS_TEST_UID="$(id -u)" HELIOS_TEST_GID="$(id -g)"
 compose=(docker compose --project-name "$PROJECT" --file "$HERE/compose.yaml")
+if [[ "${HELIOS_CONSUL_CLUSTER:-0}" == 1 ]]; then
+  compose+=(--file "$HERE/consul-cluster.compose.yaml")
+fi
 
 cleanup() {
   result=$?
@@ -54,5 +57,15 @@ test_consul_outage() {
   "${compose[@]}" start "$agent"
 }
 
-test_consul_outage consul 61818 61825
-test_consul_outage consul2 61825 61818
+if [[ "${HELIOS_CONSUL_CLUSTER:-0}" == 1 ]]; then
+  for agent in consul consul2; do
+    if [[ "$agent" == consul ]]; then survivor=61825; else survivor=61818; fi
+    "${compose[@]}" stop "$agent"
+    "${compose[@]}" run --rm --no-deps verify python -u /verify.py quorum-lost "$survivor"
+    "${compose[@]}" start "$agent"
+    "${compose[@]}" run --rm --no-deps verify python -u /verify.py quorum-restored
+  done
+else
+  test_consul_outage consul 61818 61825
+  test_consul_outage consul2 61825 61818
+fi

@@ -122,6 +122,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reports/documents/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Получить документы, ожидающие согласования */
+        get: operations["listPendingReportDocuments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/reports/documents/{id}": {
         parameters: {
             query?: never;
@@ -643,6 +660,28 @@ export interface operations {
                 };
                 content: {
                     "application/xml": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listPendingReportDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Документы в статусе SUBMITTED, начиная с самых ранних */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": {
+                        document?: components["schemas"]["Document"][];
+                    };
                 };
             };
         };

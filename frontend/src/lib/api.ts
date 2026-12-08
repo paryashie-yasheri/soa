@@ -316,6 +316,11 @@ export async function submitReportDocument(id: string): Promise<ReportDocument> 
   }));
 }
 
+export async function listPendingReportDocuments(): Promise<ReportDocument[]> {
+  const xml = parseXml(await request(`${reportPath}/documents/pending`));
+  return Array.from(xml.querySelectorAll("documents > document"), readReportDocument);
+}
+
 export async function getReportDocument(id: string): Promise<ReportDocument> {
   return parseDocument(await request(`${reportPath}/documents/${encodeURIComponent(id)}`));
 }
@@ -329,14 +334,17 @@ export async function decideReportDocument(id: string, decision: "APPROVED" | "R
 }
 
 function parseDocument(xml: string): ReportDocument {
-  const doc = parseXml(xml);
+  return readReportDocument(parseXml(xml).documentElement);
+}
+
+function readReportDocument(doc: Element): ReportDocument {
   return {
-    id: text(doc, "document > id"),
-    reportId: text(doc, "document > reportId"),
-    state: text(doc, "document > state"),
-    externalReference: text(doc, "document > externalReference"),
-    createdAt: text(doc, "document > createdAt"),
-    updatedAt: text(doc, "document > updatedAt"),
+    id: text(doc, "id"),
+    reportId: text(doc, "reportId"),
+    state: text(doc, "state"),
+    externalReference: text(doc, "externalReference"),
+    createdAt: text(doc, "createdAt"),
+    updatedAt: text(doc, "updatedAt"),
   };
 }
 

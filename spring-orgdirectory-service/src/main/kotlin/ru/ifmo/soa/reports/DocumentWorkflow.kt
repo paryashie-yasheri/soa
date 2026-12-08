@@ -48,6 +48,10 @@ class DocumentStore(private val state: DirectoryStateStore) {
         document.copy(state = decision, updatedAt = Instant.now()).also { save(current, it) }
     }
 
+    fun pending(): List<StoredDocument> = state.read().documents.values
+        .filter { it.state == "SUBMITTED" }
+        .sortedWith(compareBy<StoredDocument> { it.createdAt }.thenBy { it.id })
+
     fun find(id: UUID): StoredDocument? = state.read().documents[id]
 
     fun findByReportId(id: UUID): StoredDocument? = state.read().documents.values.firstOrNull { it.reportId == id }

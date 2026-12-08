@@ -1,0 +1,29 @@
+services:
+  consul:
+    command: >-
+      agent -server -bootstrap-expect=2 -node=soa-lab3
+      -data-dir=/consul/data -config-file=/etc/helios.hcl
+      -bind=127.0.0.1 -client=127.0.0.1 -config-file=/etc/cluster.hcl
+    volumes:
+      - ./consul-cluster.hcl:/etc/cluster.hcl:ro
+      - consul-primary-data:/consul/data
+
+  consul2:
+    command: >-
+      agent -server -bootstrap-expect=2 -node=soa-lab3-secondary
+      -data-dir=/consul/data -config-file=/etc/helios-secondary.hcl
+      -bind=127.0.0.1 -client=127.0.0.1 -config-file=/etc/cluster.hcl
+      -retry-join=127.0.0.1:61820 -retry-interval=2s
+    volumes:
+      - ./consul-cluster.hcl:/etc/cluster.hcl:ro
+      - consul-secondary-data:/consul/data
+    healthcheck:
+      test: [CMD, consul, members, -http-addr=http://127.0.0.1:61825]
+
+  verify:
+    environment:
+      HELIOS_CONSUL_CLUSTER: "1"
+
+volumes:
+  consul-primary-data:
+  consul-secondary-data:
