@@ -293,6 +293,39 @@ class WildFlyStackE2ETest {
     }
 
     @Test
+    fun `Organization Service SOAP contract and Mule REST facade are live`() {
+        val wsdl = https.send(
+            HttpRequest.newBuilder(URI.create("$api/OrganizationService?wsdl")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        )
+        assertEquals(200, wsdl.statusCode())
+        assertTrue(wsdl.body().contains("listOrganizations"))
+
+        val envelope = """
+            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+                           xmlns:org="http://soa.ifmo.ru/organization/soap">
+              <soap:Header/><soap:Body><org:listOrganizations><page>1</page><size>10</size></org:listOrganizations></soap:Body>
+            </soap:Envelope>
+        """.trimIndent()
+        val soap = https.send(
+            HttpRequest.newBuilder(URI.create("$api/OrganizationService"))
+                .header("Content-Type", "text/xml; charset=utf-8")
+                .header("SOAPAction", "")
+                .POST(HttpRequest.BodyPublishers.ofString(envelope)).build(),
+            HttpResponse.BodyHandlers.ofString()
+        )
+        assertEquals(200, soap.statusCode(), soap.body())
+        assertTrue(soap.body().contains("listOrganizationsResponse"))
+
+        val facade = https.send(
+            HttpRequest.newBuilder(URI.create("$gateway/organizations?page=1&size=10")).GET().build(),
+            HttpResponse.BodyHandlers.ofString()
+        )
+        assertEquals(200, facade.statusCode(), facade.body())
+        assertTrue(facade.body().contains("<organizations"))
+    }
+
+    @Test
     fun `nullable XML and unbounded strings round trip while nonfinite coordinates are rejected`() {
         val name = "A".repeat(300)
         val body = organization(name, 100)

@@ -113,10 +113,26 @@ tasks.register("lab3Bundle") {
     dependsOn("organizationEar", ":orgdirectory-service:war", ":spring-orgdirectory-service:bootJar", "uiWar")
 }
 
+val mulePackage by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Packages the Mule REST-to-SOAP integration application."
+    workingDir = rootProject.file("mule/organization-rest-bridge")
+    val projectDirectory = workingDir.absolutePath
+    val mavenCache = File(System.getProperty("user.home"), ".m2").absolutePath
+    commandLine(
+        "docker", "run", "--rm",
+        "-v", "$projectDirectory:/src",
+        "-v", "$mavenCache:/root/.m2",
+        "-w", "/src",
+        "maven:3.9.9-eclipse-temurin-17",
+        "mvn", "-B", "-DskipTests", "package"
+    )
+}
+
 tasks.register<Exec>("lab3StackUp") {
     group = "application"
     description = "Starts the local Lab 3 WildFly, Consul, Spring Boot replicas and HAProxy stack."
-    dependsOn("lab3Bundle", "generateTls", "copyPostgresDriver")
+    dependsOn("lab3Bundle", "mulePackage", "generateTls", "copyPostgresDriver")
     workingDir = rootProject.projectDir
     commandLine("bash", "wildfly/run-local-stack.sh")
 }

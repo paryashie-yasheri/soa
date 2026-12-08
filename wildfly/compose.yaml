@@ -3,7 +3,9 @@ name: soa-lab3
 services:
   consul:
     image: hashicorp/consul:1.20
-    command: agent -dev -client=0.0.0.0 -ui
+    command: agent -dev -client=0.0.0.0 -ui -config-dir=/consul/config
+    volumes:
+      - ../consul/mule-organization-service.json:/consul/config/organization-service.json:ro
     ports:
       - "127.0.0.1:18500:8500"
     healthcheck:
@@ -47,6 +49,7 @@ services:
       SOA_CONSUL_URL: http://consul:8500
       SOA_CONSUL_SERVICE_ADDRESS: app
       SOA_CONSUL_SERVICE_PORT: 61811
+      SOA_CONSUL_STATIC_CATALOG: "true"
       SOA_INTERNAL_API_TOKEN: local-only-internal-token-change-before-any-shared-use
       SOA_TRUSTSTORE_PASSWORD: changeit
     ports:
@@ -58,6 +61,30 @@ services:
       timeout: 10s
       retries: 24
       start_period: 5m
+
+  mule:
+    build:
+      context: ..
+      dockerfile: mule/Dockerfile
+    environment:
+      SOAP_WSDL: https://app:61811/services/OrganizationService?wsdl
+      SOAP_ADDRESS: https://app:61811/services/OrganizationService
+      CONSUL_HTTP_ADDR: http://consul:8500
+    depends_on:
+      app:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+    mem_limit: 640m
+    pids_limit: 128
+    ports:
+      - "127.0.0.1:61819:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -Eq ':1F91[[:space:]]+[^[:space:]]+[[:space:]]+0A([[:space:]]|$)' /proc/net/tcp /proc/net/tcp6"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 2m
 
   rustfs:
     image: rustfs/rustfs:1.0.7
@@ -81,7 +108,7 @@ services:
       dockerfile: spring-orgdirectory-service/docker/Dockerfile
     environment:
       SERVER_PORT: 8080
-      ORGANIZATION_SERVICE_URL: https://app:61811
+      ORGANIZATION_SERVICE_URL: http://mule:8081
       ORGANIZATION_INTERNAL_TOKEN: local-only-internal-token-change-before-any-shared-use
       CONSUL_HTTP_ADDR: http://consul:8500
       CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory1
@@ -97,6 +124,8 @@ services:
       REPORT_WORKER_ENABLED: "true"
     depends_on:
       app:
+        condition: service_healthy
+      mule:
         condition: service_healthy
       consul:
         condition: service_healthy
@@ -121,7 +150,7 @@ services:
       dockerfile: spring-orgdirectory-service/docker/Dockerfile
     environment:
       SERVER_PORT: 8080
-      ORGANIZATION_SERVICE_URL: https://app:61811
+      ORGANIZATION_SERVICE_URL: http://mule:8081
       ORGANIZATION_INTERNAL_TOKEN: local-only-internal-token-change-before-any-shared-use
       CONSUL_HTTP_ADDR: http://consul:8500
       CONSUL_SERVICE_ID: soa-orgdirectory-orgdirectory2
@@ -137,6 +166,8 @@ services:
       REPORT_WORKER_ENABLED: "true"
     depends_on:
       app:
+        condition: service_healthy
+      mule:
         condition: service_healthy
       consul:
         condition: service_healthy
@@ -164,6 +195,8 @@ services:
       orgdirectory1:
         condition: service_healthy
       orgdirectory2:
+        condition: service_healthy
+      mule:
         condition: service_healthy
     ports:
       - "127.0.0.1:62812:8080"

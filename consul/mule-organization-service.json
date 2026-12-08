@@ -1,0 +1,14 @@
+{
+  "service": {
+    "id": "soa-organizations-mule",
+    "name": "soa-organizations",
+    "address": "mule",
+    "port": 8081,
+    "tags": ["soa", "organizations", "lab4", "soap-facade"],
+    "checks": [{
+      "http": "http://mule:8081/health",
+      "interval": "10s",
+      "timeout": "3s"
+    }]
+  }
+}

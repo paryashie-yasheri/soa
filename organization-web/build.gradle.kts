@@ -11,7 +11,11 @@ dependencies {
 }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-allOpen { annotation("jakarta.ws.rs.Path"); annotation("jakarta.enterprise.context.ApplicationScoped") }
+allOpen {
+    annotation("jakarta.ws.rs.Path")
+    annotation("jakarta.enterprise.context.ApplicationScoped")
+    annotation("jakarta.jws.WebService")
+}
 tasks.war { archiveFileName.set("organization-web.war") }
 tasks.processResources {
     from(rootProject.file("openapi/organization-service.yaml")) { into("META-INF"); rename { "openapi.yaml" } }

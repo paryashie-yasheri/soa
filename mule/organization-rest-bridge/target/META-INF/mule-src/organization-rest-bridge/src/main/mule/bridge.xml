@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:wsc="http://www.mulesoft.org/schema/mule/wsc"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/wsc http://www.mulesoft.org/schema/mule/wsc/current/mule-wsc.xsd">
+
+    <global-property name="http.port" value="8081" />
+    <global-property name="soap.wsdl" value="https://app:61811/OrganizationService?wsdl" />
+    <global-property name="soap.address" value="https://app:61811/OrganizationService" />
+
+    <http:listener-config name="RestListener">
+        <http:listener-connection host="0.0.0.0" port="${http.port}" />
+    </http:listener-config>
+    <wsc:config name="OrganizationSoap">
+        <wsc:connection wsdlLocation="${soap.wsdl}" service="OrganizationService"
+                        port="OrganizationServicePort" address="${soap.address}" />
+    </wsc:config>
+
+    <flow name="health">
+        <http:listener config-ref="RestListener" path="/health" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="OK" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="listOrganizations">
+        <http:listener config-ref="RestListener" path="/organizations" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload mimeType="application/xml" value="#[
+            '&lt;org:listOrganizations xmlns:org=\'http://soa.ifmo.ru/organization/soap\'&gt;' ++
+            '&lt;page&gt;' ++ (attributes.queryParams.page default '1') ++ '&lt;/page&gt;' ++
+            '&lt;size&gt;' ++ (attributes.queryParams.size default '10') ++ '&lt;/size&gt;' ++
+            (if (attributes.queryParams.sortBy?) '&lt;sortBy&gt;' ++ attributes.queryParams.sortBy ++ '&lt;/sortBy&gt;' else '') ++
+            (if (attributes.queryParams.sortOrder?) '&lt;sortOrder&gt;' ++ attributes.queryParams.sortOrder ++ '&lt;/sortOrder&gt;' else '') ++
+            (if (attributes.queryParams.id?) '&lt;id&gt;' ++ attributes.queryParams.id ++ '&lt;/id&gt;' else '') ++
+            (if (attributes.queryParams.name?) '&lt;name&gt;' ++ attributes.queryParams.name ++ '&lt;/name&gt;' else '') ++
+            (if (attributes.queryParams['coordinates.x']?) '&lt;coordinateX&gt;' ++ attributes.queryParams['coordinates.x'] ++ '&lt;/coordinateX&gt;' else '') ++
+            (if (attributes.queryParams['coordinates.y']?) '&lt;coordinateY&gt;' ++ attributes.queryParams['coordinates.y'] ++ '&lt;/coordinateY&gt;' else '') ++
+            (if (attributes.queryParams.creationDate?) '&lt;creationDate&gt;' ++ attributes.queryParams.creationDate ++ '&lt;/creationDate&gt;' else '') ++
+            (if (attributes.queryParams.annualTurnover?) '&lt;annualTurnover&gt;' ++ attributes.queryParams.annualTurnover ++ '&lt;/annualTurnover&gt;' else '') ++
+            (if (attributes.queryParams.fullName?) '&lt;fullName&gt;' ++ attributes.queryParams.fullName ++ '&lt;/fullName&gt;' else '') ++
+            (if (attributes.queryParams.'type'?) '&lt;type&gt;' ++ attributes.queryParams.'type' ++ '&lt;/type&gt;' else '') ++
+            (if (attributes.queryParams['postalAddress.street']?) '&lt;postalAddressStreet&gt;' ++ attributes.queryParams['postalAddress.street'] ++ '&lt;/postalAddressStreet&gt;' else '') ++
+            '&lt;/org:listOrganizations&gt;'
+        ]" />
+        <wsc:consume config-ref="OrganizationSoap" operation="listOrganizations">
+            <wsc:message><wsc:body>#[payload]</wsc:body></wsc:message>
+        </wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#listOrganizationsResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="filterEmployeeCounts">
+        <http:listener config-ref="RestListener" path="/organizations/internal/lab3/employee-counts" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload mimeType="application/xml" value="#[
+            '&lt;org:filterByEmployeeCount xmlns:org=\'http://soa.ifmo.ru/organization/soap\'&gt;' ++
+            '&lt;minimum&gt;' ++ attributes.queryParams.minimum ++ '&lt;/minimum&gt;' ++
+            '&lt;maximum&gt;' ++ attributes.queryParams.maximum ++ '&lt;/maximum&gt;' ++
+            '&lt;page&gt;' ++ (attributes.queryParams.page default '1') ++ '&lt;/page&gt;' ++
+            '&lt;size&gt;' ++ (attributes.queryParams.size default '100') ++ '&lt;/size&gt;' ++
+            '&lt;/org:filterByEmployeeCount&gt;'
+        ]" />
+        <wsc:consume config-ref="OrganizationSoap" operation="filterByEmployeeCount">
+            <wsc:message><wsc:body>#[payload]</wsc:body></wsc:message>
+        </wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#filterByEmployeeCountResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="payrollSnapshot">
+        <http:listener config-ref="RestListener" path="/organizations/internal/lab3/payroll-snapshot" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="&lt;org:payrollSnapshot xmlns:org='http://soa.ifmo.ru/organization/soap'/&gt;" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="payrollSnapshot">
+            <wsc:message><wsc:body>#[payload]</wsc:body></wsc:message>
+        </wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#payrollSnapshotResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="getOrganization">
+        <http:listener config-ref="RestListener" path="/organizations/{id}" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="#[ '&lt;org:getOrganization xmlns:org=\'http://soa.ifmo.ru/organization/soap\'&gt;&lt;id&gt;' ++ attributes.uriParams.id ++ '&lt;/id&gt;&lt;/org:getOrganization&gt;' ]" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="getOrganization"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#getOrganizationResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="createOrganization">
+        <http:listener config-ref="RestListener" path="/organizations" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 201]" />
+        </http:listener>
+        <set-payload mimeType="application/xml" value="#[%dw 2.0 output application/xml ns org http://soa.ifmo.ru/organization/soap --- { org#createOrganization: { xml: payload } }]" />
+        <wsc:consume config-ref="OrganizationSoap" operation="createOrganization"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#createOrganizationResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="updateOrganization">
+        <http:listener config-ref="RestListener" path="/organizations/{id}" allowedMethods="PUT" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload mimeType="application/xml" value="#[%dw 2.0 output application/xml ns org http://soa.ifmo.ru/organization/soap --- { org#updateOrganization: { id: attributes.uriParams.id, xml: payload } }]" />
+        <wsc:consume config-ref="OrganizationSoap" operation="updateOrganization"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#updateOrganizationResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="deleteOrganization">
+        <http:listener config-ref="RestListener" path="/organizations/{id}" allowedMethods="DELETE">
+            <http:response statusCode="#[vars.httpStatus default 204]" />
+        </http:listener>
+        <set-payload value="#[ '&lt;org:deleteOrganization xmlns:org=\'http://soa.ifmo.ru/organization/soap\'&gt;&lt;id&gt;' ++ attributes.uriParams.id ++ '&lt;/id&gt;&lt;/org:deleteOrganization&gt;' ]" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="deleteOrganization"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="groupedByName">
+        <http:listener config-ref="RestListener" path="/organizations/stats/grouped-by-name" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="&lt;org:groupedByName xmlns:org='http://soa.ifmo.ru/organization/soap'/&gt;" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="groupedByName"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#groupedByNameResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="countTurnoverBelow">
+        <http:listener config-ref="RestListener" path="/organizations/stats/annual-turnover/less-than/{value}" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="#[ '&lt;org:countTurnoverBelow xmlns:org=\'http://soa.ifmo.ru/organization/soap\'&gt;&lt;value&gt;' ++ attributes.uriParams.value ++ '&lt;/value&gt;&lt;/org:countTurnoverBelow&gt;' ]" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="countTurnoverBelow"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#countTurnoverBelowResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="uniqueTurnovers">
+        <http:listener config-ref="RestListener" path="/organizations/stats/annual-turnover/unique" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="&lt;org:uniqueTurnovers xmlns:org='http://soa.ifmo.ru/organization/soap'/&gt;" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="uniqueTurnovers"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#uniqueTurnoversResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="listEmployees">
+        <http:listener config-ref="RestListener" path="/organizations/{organizationId}/employees" allowedMethods="GET" ><http:response statusCode="#[vars.httpStatus default 200]" /></http:listener>
+        <set-payload value="#[ '&lt;org:listEmployees xmlns:org=\'http://soa.ifmo.ru/organization/soap\'&gt;&lt;organizationId&gt;' ++ attributes.uriParams.organizationId ++ '&lt;/organizationId&gt;&lt;/org:listEmployees&gt;' ]" mimeType="application/xml" />
+        <wsc:consume config-ref="OrganizationSoap" operation="listEmployees"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#listEmployeesResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="addEmployee">
+        <http:listener config-ref="RestListener" path="/organizations/{organizationId}/employees" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 201]" />
+        </http:listener>
+        <set-payload mimeType="application/xml" value="#[%dw 2.0 output application/xml ns org http://soa.ifmo.ru/organization/soap --- { org#addEmployee: { organizationId: attributes.uriParams.organizationId, xml: payload } }]" />
+        <wsc:consume config-ref="OrganizationSoap" operation="addEmployee"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="#[%dw 2.0 ns org http://soa.ifmo.ru/organization/soap --- payload.body.org#addEmployeeResponse.return]" mimeType="application/xml" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <flow name="deleteEmployee">
+        <http:listener config-ref="RestListener" path="/organizations/{organizationId}/employees/{employeeId}" allowedMethods="DELETE">
+            <http:response statusCode="#[vars.httpStatus default 204]" />
+        </http:listener>
+        <set-payload mimeType="application/xml" value="#[%dw 2.0 output application/xml ns org http://soa.ifmo.ru/organization/soap --- { org#deleteEmployee: { organizationId: attributes.uriParams.organizationId, employeeId: attributes.uriParams.employeeId } }]" />
+        <wsc:consume config-ref="OrganizationSoap" operation="deleteEmployee"><wsc:message><wsc:body>#[payload]</wsc:body></wsc:message></wsc:consume>
+        <set-payload value="" />
+    
+        <error-handler>
+            <on-error-continue type="WSC:SOAP_FAULT" logException="false">
+                <set-variable variableName="httpStatus" value="400" />
+                <set-payload value="#[ '&lt;error&gt;&lt;code&gt;400&lt;/code&gt;&lt;message&gt;' ++ error.description ++ '&lt;/message&gt;&lt;/error&gt;' ]" mimeType="application/xml" />
+            </on-error-continue>
+        </error-handler>
+    </flow>
+</mule>
